@@ -3,8 +3,8 @@ import { validateBackup, VERSION_TAG } from './backup';
 
 /** All app data lives under one key, shaped like a backup (without `exportedAt`). */
 const STORAGE_KEY = 'clog';
-/** Keys of the app before clog 0.1.0; removed after the first successful import on a device. */
-const LEGACY_KEYS = ['climb_attempts_history', 'climb_outcomes_registry'];
+/** Saved data past this size (in characters) gets a warning in the menu. */
+export const SIZE_WARNING_CHARS = 1_000_000;
 
 export type LoadResult =
   | { ok: true; attempts: Attempt[]; outcomes: Outcome[] }
@@ -40,7 +40,7 @@ export function clearData(): void {
   localStorage.removeItem(STORAGE_KEY);
 }
 
-/** Removes the pre-0.1.0 app's data. Call only after a successful import has been saved. */
-export function removeLegacyData(): void {
-  for (const key of LEGACY_KEYS) localStorage.removeItem(key);
+/** Size of the saved data, in characters (what `localStorage` counts). */
+export function savedSize(): number {
+  return localStorage.getItem(STORAGE_KEY)?.length ?? 0;
 }

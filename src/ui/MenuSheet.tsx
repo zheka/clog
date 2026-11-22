@@ -1,7 +1,7 @@
 import { signal } from '@preact/signals';
 import { useRef } from 'preact/hooks';
 import { backupFileName, createBackup, parseBackup } from '../data/backup';
-import { removeLegacyData } from '../data/storage';
+import { savedSize, SIZE_WARNING_CHARS } from '../data/storage';
 import type { UpdateStatus, Updates } from '../pwa';
 import type { Store } from '../store';
 import { downloadFile } from './dom';
@@ -14,7 +14,10 @@ const UPDATE_TEXT: Record<UpdateStatus, string> = {
   offline: "couldn't check (offline?) · tap to retry",
 };
 
-/** The "Data & Backup" sheet: JSON export and import, and the app version with updates. */
+/**
+ * The "Data & Backup" sheet: JSON export and import, the app version with updates, and the size
+ * of the saved data.
+ */
 export function createMenuSheet(store: Store, updates: Updates) {
   const open = signal(false);
   const updateStatus = signal(updates.status());
@@ -47,8 +50,6 @@ export function createMenuSheet(store: Store, updates: Updates) {
         return;
       }
       store.replaceAll(backup);
-      // The data is now saved under the new key, so the pre-0.1.0 copy is no longer needed.
-      removeLegacyData();
       close();
       alert(`Successfully imported ${backup.attempts.length} attempts.`);
     }
@@ -105,6 +106,7 @@ export function createMenuSheet(store: Store, updates: Updates) {
               onClick={() => (updates.status() === 'ready' ? updates.apply() : updates.check())}
             />
           </div>
+          {open.value && <SavedSize />}
           <input
             type="file"
             id="importFileInput"
@@ -119,6 +121,18 @@ export function createMenuSheet(store: Store, updates: Updates) {
   }
 
   return { open: () => (open.value = true), MenuSheet };
+}
+
+/** Read when the menu opens. Past the warning size it turns red and says so. */
+function SavedSize() {
+  const size = savedSize();
+  const over = size > SIZE_WARNING_CHARS;
+  return (
+    <p id="savedSize" class={over ? 'menu-saved-size over' : 'menu-saved-size'}>
+      Saved data: {(size / 1_000_000).toFixed(2)} MB
+      {over && ` · over ${SIZE_WARNING_CHARS / 1_000_000} MB`}
+    </p>
+  );
 }
 
 interface ActionProps {

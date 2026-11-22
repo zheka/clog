@@ -8,7 +8,6 @@ import indexHtml from '../../index.html?raw';
 import styleCss from '../style.css?raw';
 
 export const STORAGE_KEY = 'clog';
-export const LEGACY_KEYS = ['climb_attempts_history', 'climb_outcomes_registry'];
 export const NOW = new Date('2026-11-15T12:00:00Z');
 
 export type Raw = Record<string, unknown>;

@@ -83,3 +83,9 @@ Drop the overrides once the tools depend on fixed versions themselves.
 GitHub Actions (`.github/workflows/deploy.yml`) lints, tests, builds and runs the end-to-end
 tests on every PR,
 and deploys `dist/` to GitHub Pages on every push to `main`.
+
+GitHub Pages serves all of `zheka.github.io`'s projects from one browser origin, so they share
+`localStorage`, IndexedDB and their quota. The rules for using them are in
+[zheka.github.io/SHARED-ORIGIN.md](https://github.com/zheka/zheka.github.io/blob/main/SHARED-ORIGIN.md):
+every key, database and cache clog keeps is named `clog` or starts with `clog-`, and clog never
+clears anything else.

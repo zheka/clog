@@ -63,11 +63,10 @@ The reference list of every name in the schema. The rest of this document uses t
 
 **Elsewhere**
 
-| Name                                                | Meaning                                                           |
-| --------------------------------------------------- | ----------------------------------------------------------------- |
-| `clog`                                              | the `localStorage` key: one value shaped like the backup          |
-| `climb_attempts_history`, `climb_outcomes_registry` | keys of the pre-0.1.0 app; removed after the first import         |
-| `--chip-*`                                          | CSS variables for every chip's size, shape and text (`style.css`) |
+| Name       | Meaning                                                           |
+| ---------- | ----------------------------------------------------------------- |
+| `clog`     | the `localStorage` key: one value shaped like the backup          |
+| `--chip-*` | CSS variables for every chip's size, shape and text (`style.css`) |
 
 ## Data model
 
@@ -214,8 +213,14 @@ for an activity is kept (and not shown).
 ### Saved data
 
 The app keeps its data under the `localStorage` key `clog`, in the same shape as the backup.
-On every load it is **checked exactly like an import**. **Planned:** after a schema change, old
-saved data is migrated silently on load.
+The origin `zheka.github.io` is shared with other projects, whose rules
+([SHARED-ORIGIN.md](https://github.com/zheka/zheka.github.io/blob/main/SHARED-ORIGIN.md)) clog
+follows: every key it keeps is `clog` or starts with `clog-`, and it removes only its own. The
+menu shows the size of the saved data and turns it red past 1 MB (1 million characters, about
+7,000 attempts).
+
+On every load the data is **checked exactly like an import**. **Planned:** after a schema
+change, old saved data is migrated silently on load.
 
 If the check fails, the app shows only a **problem screen**: the list of problems and two
 buttons, **Download saved data** (the raw data, unchanged) and a two-tap **Start fresh** (deletes
@@ -291,8 +296,9 @@ mistake: fix and deploy) or reset and keep logging.
 ## Backup menu
 
 Export (JSON), import (JSON) and **App Version**, which shows the build and can check for and
-install an update. Import and export report with the browser's `alert`/`confirm`, kept for
-events the app can't fix itself. A valid backup without attempts (e.g. only outcomes) can be
+install an update. Below them, the size of the saved data (red past 1 MB, see Saved data).
+Import and export report with the browser's `alert`/`confirm`, kept for events the app can't fix
+itself. A valid backup without attempts (e.g. only outcomes) can be
 imported.
 
 ## Planned

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** UI tests: The history list: loading saved data, sessions, cards. */
 import { describe, expect, it } from 'vitest';
-import { q, expandAll, $, texts, attempt, OUTCOMES, start, useAppTestSetup } from './test-app';
+import { q, expandAll, $, texts, attempt, start, useAppTestSetup } from './test-app';
 
 useAppTestSetup();
 
@@ -9,15 +9,6 @@ describe('loading and history list', () => {
   it('shows the empty state with no data', async () => {
     await start(undefined, null);
     expect($('historyList').textContent).toContain('No attempts logged yet.');
-  });
-
-  it('ignores data saved by the pre-0.1.0 app and starts empty', async () => {
-    await start(undefined, null, {
-      climb_attempts_history: JSON.stringify([attempt()]),
-      climb_outcomes_registry: JSON.stringify(OUTCOMES),
-    });
-    expect($('historyList').textContent).toContain('No attempts logged yet.');
-    expect(localStorage.getItem('climb_attempts_history')).not.toBeNull();
   });
 
   it('groups consecutive attempts by activity, location and day, newest first', async () => {

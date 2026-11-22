@@ -112,7 +112,8 @@ item; the app never reloads by itself, so an update can't interrupt logging.
 ## 2026-11-17 · Storage and sync
 
 - **Stay on localStorage** (about 5 MB, roughly 20,000 attempts) until there is a concrete reason
-  for IndexedDB: data near 2 MB, slow saves, or sync needing per-record writes.
+  for IndexedDB: data near 2 MB, slow saves, or sync needing per-record writes. (The size limit
+  became 1 MB on 2026-11-22: see Shared origin.)
 - **Sync through one JSON file in Google Drive**, in the backup format, merged by id, rather than
   Google Sheets; viewing and analysis come from the separate CSV export.
 
@@ -153,3 +154,20 @@ outline keep goat and rock readable down to 32px; the scene fits Android's round
 The PNG and ICO sizes are no longer committed: vite-plugin-pwa generates them from
 `public/icon.svg` on every build (and in dev), and adds them to the manifest and the page head. A
 browser test checks that every listed icon loads.
+
+## 2026-11-22 · Shared origin
+
+All of `zheka.github.io`'s projects share one browser origin, and so `localStorage` and its
+quota; clog follows their rules
+([SHARED-ORIGIN.md](https://github.com/zheka/zheka.github.io/blob/main/SHARED-ORIGIN.md)).
+
+- **Names:** the saved data was already under `clog`. The prototype's keys
+  (`climb_attempts_history`, `climb_outcomes_registry`), which the app used to remove after the
+  first import on a device, are deleted by hand on each device instead, and the code for them
+  was removed.
+- **Size:** the menu shows the size of the saved data, in red past 1 MB (about 7,000 attempts,
+  at about 140 characters each), without advice. The trigger for IndexedDB is now that warning
+  rather than 2 MB. Failed saves already keep what was entered (see Final audit).
+- Nothing else needed changing: the service worker and its caches are scoped to `/clog/`, and
+  there are no cookies, secrets or third-party scripts. The Drive sync's token will fall under
+  the same rules.

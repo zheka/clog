@@ -2,7 +2,6 @@
 /** UI tests: The backup menu: export, import, app version. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  LEGACY_KEYS,
   NOW,
   q,
   $,
@@ -27,6 +26,20 @@ describe('backup menu', () => {
     );
     $('appUpdateBtn').click(); // nothing to do outside a production build
     expect(alertMock).not.toHaveBeenCalled();
+  });
+
+  it('shows the size of the saved data, read when it opens', async () => {
+    await start([attempt()]);
+    $('openMenuBtn').click();
+    expect($('savedSize').textContent).toBe('Saved data: 0.00 MB');
+    expect($('savedSize').classList.contains('over')).toBe(false);
+  });
+
+  it('warns past 1 MB of saved data', async () => {
+    await start([attempt({ location: 'x'.repeat(1_100_000) })]);
+    $('openMenuBtn').click();
+    expect($('savedSize').textContent).toBe('Saved data: 1.10 MB · over 1 MB');
+    expect($('savedSize').classList.contains('over')).toBe(true);
   });
 
   it('opens and closes', async () => {
@@ -114,10 +127,9 @@ describe('backup menu', () => {
         attempt({ id: 'b1', loggedAt: '2026-11-10T12:00:00Z', outcome: 'send' }),
       ],
     };
-    const legacy = { climb_attempts_history: '[]', climb_outcomes_registry: '[]' };
 
-    it('replaces existing data after confirmation, then removes the legacy keys', async () => {
-      await start([attempt()], OUTCOMES, legacy);
+    it('replaces existing data after confirmation, ', async () => {
+      await start([attempt()]);
       $('openMenuBtn').click();
       importFile(JSON.stringify(backup));
       await vi.waitFor(() =>
@@ -132,18 +144,16 @@ describe('backup menu', () => {
       expect(document.querySelectorAll('.attempt-card')).toHaveLength(2);
       expect(q('.attempt-status-badge').className).toContain('attempt-status-success');
       expect($('menuSheet').classList.contains('active')).toBe(false);
-      for (const key of LEGACY_KEYS) expect(localStorage.getItem(key)).toBeNull();
     });
 
-    it('keeps data and legacy keys when the user cancels', async () => {
+    it('keeps data when the user cancels', async () => {
       confirmMock.mockReturnValue(false);
-      await start([attempt()], OUTCOMES, legacy);
+      await start([attempt()]);
       importFile(JSON.stringify(backup));
       await vi.waitFor(() => expect(confirmMock).toHaveBeenCalled());
       expect(stored().map((a) => a.id)).toEqual(['a1']);
       expect(storedOutcomes()).toEqual(OUTCOMES);
       expect(alertMock).not.toHaveBeenCalled();
-      for (const key of LEGACY_KEYS) expect(localStorage.getItem(key)).toBe('[]');
     });
 
     it('does not ask when there is no local data', async () => {
@@ -155,7 +165,7 @@ describe('backup menu', () => {
     });
 
     it('refuses files with problems, listing them, and keeps everything', async () => {
-      await start([attempt()], OUTCOMES, legacy);
+      await start([attempt()]);
       const broken = {
         ...backup,
         attempts: [attempt({ id: 'x', outcome: 'sent', activity: 'ice' })],
@@ -168,7 +178,6 @@ describe('backup menu', () => {
           '  attempt #1 (id x…): outcome "sent" is not defined',
       );
       expect(stored().map((a) => a.id)).toEqual(['a1']);
-      for (const key of LEGACY_KEYS) expect(localStorage.getItem(key)).toBe('[]');
     });
 
     it('refuses old-format backups', async () => {

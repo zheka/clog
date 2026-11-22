@@ -674,6 +674,16 @@ input[type='number']:focus {
   font-weight: 700;
 }
 
+.menu-saved-size {
+  margin-top: 12px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.menu-saved-size.over {
+  color: var(--failure);
+}
+
 /* Session date in history group headers */
 .group-date {
   font-weight: 400;
