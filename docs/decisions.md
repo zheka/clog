@@ -112,8 +112,8 @@ item; the app never reloads by itself, so an update can't interrupt logging.
 ## 2026-11-17 · Storage and sync
 
 - **Stay on localStorage** (about 5 MB, roughly 20,000 attempts) until there is a concrete reason
-  for IndexedDB: data near 2 MB, slow saves, or sync needing per-record writes. (The size limit
-  became 1 MB on 2026-11-22: see Shared origin.)
+  for IndexedDB: data near 2 MB, slow saves, or sync needing per-record writes. (Since 2026-11-22
+  the trigger is the size warning at 1 MB: see Shared origin.)
 - **Sync through one JSON file in Google Drive**, in the backup format, merged by id, rather than
   Google Sheets; viewing and analysis come from the separate CSV export.
 
