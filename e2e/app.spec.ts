@@ -110,9 +110,9 @@ test('unusable saved data shows only the problem screen; Start fresh needs two t
   page,
 }) => {
   await page.addInitScript(() => {
-    if (!sessionStorage.getItem('seeded')) {
+    if (!sessionStorage.getItem('clog-e2e-seeded')) {
       localStorage.setItem('clog', '{oops');
-      sessionStorage.setItem('seeded', '1');
+      sessionStorage.setItem('clog-e2e-seeded', '1');
     }
   });
   await page.goto('');
