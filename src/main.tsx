@@ -1,7 +1,7 @@
 import { signal } from '@preact/signals';
 import { render } from 'preact';
 import type { Attempt, Outcome } from './core/types';
-import { clearData, loadData, saveData, type LoadResult } from './data/storage';
+import { clearData, loadChanges, loadData, saveData, type LoadResult } from './data/storage';
 import { requestPersistentStorage, setupUpdates } from './pwa';
 import { createStore } from './store';
 import { App, type Views } from './ui/App';
@@ -23,7 +23,22 @@ requestPersistentStorage();
 const views = signal<Views | null>(null);
 
 function startApp(data: { attempts: Attempt[]; outcomes: Outcome[] }) {
-  const store = createStore(data, (state) => saveData(state.attempts, state.outcomes));
+  const store = createStore(data, (state) => saveData(state.attempts, state.outcomes), loadChanges);
+  // Show what another window of the app (the installed app, a browser tab) saved: when it saves
+  // while this one is open, and when this one comes back to the front (a window in the
+  // background may not hear of saves). Saved data this window can't read is left alone here;
+  // a change made in this window then says so (see loadChanges).
+  const refresh = () => {
+    try {
+      store.refresh();
+    } catch {
+      // see above
+    }
+  };
+  window.addEventListener('storage', refresh);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refresh();
+  });
   const form = createAttemptForm(store);
   const menu = createMenuSheet(store, updates);
   views.value = {

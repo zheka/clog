@@ -16,6 +16,7 @@ import {
   alertMock,
   confirmMock,
   start,
+  STORAGE_KEY,
   useAppTestSetup,
 } from './test-app';
 
@@ -582,5 +583,33 @@ describe('editing and deleting', () => {
     $('newAttemptBtn').click();
     clickChip('outcomeChips', 'flash');
     expect(stored()).toHaveLength(3);
+  });
+
+  it('keeps what another window of the app saved meanwhile (the installed app and a tab)', async () => {
+    await start([attempt()]);
+    // another window logs an attempt while this one is open
+    const theirs = attempt({ id: 'a2', grade: 'v6', outcome: 'fell' });
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ version: 'clog 0.1.0', outcomes: OUTCOMES, attempts: [attempt(), theirs] }),
+    );
+    $('newAttemptBtn').click();
+    clickChip('outcomeChips', 'flash');
+    expect(stored().map((a) => a.id)).toEqual(['a1', 'a2', expect.any(String)]);
+    expandAll();
+    expect(texts('.attempt-card')).toHaveLength(3);
+  });
+
+  it("saves nothing over data another window saved that this one can't read", async () => {
+    await start([attempt()]);
+    const newer = JSON.stringify({ version: 'clog 9.0.0', outcomes: [], attempts: [] });
+    localStorage.setItem(STORAGE_KEY, newer);
+    $('newAttemptBtn').click();
+    clickChip('outcomeChips', 'flash');
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(newer);
+    expect(alertMock).toHaveBeenCalledWith(
+      "Couldn't save the attempt: another window of the app saved data this one can't read. " +
+        'Reload the app.\n\nversion "clog 9.0.0" is newer than this app (clog 0.1.0); update the app',
+    );
   });
 });

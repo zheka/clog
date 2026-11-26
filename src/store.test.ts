@@ -88,6 +88,44 @@ describe('store', () => {
     expect(store.state.value).toEqual(imported);
   });
 
+  describe('with another window saving too', () => {
+    it('makes a change on what the other window saved, not on stale data', () => {
+      const theirs = makeAttempt();
+      let changed: State | null = { attempts: [theirs], outcomes: [] };
+      const save = vi.fn();
+      const store = createStore({ attempts: [], outcomes: [] }, save, () => {
+        const c = changed;
+        changed = null;
+        return c;
+      });
+      const added = store.addAttempt(input);
+      expect(store.state.value.attempts).toEqual([theirs, added]);
+      expect(save).toHaveBeenLastCalledWith({ attempts: [theirs, added], outcomes: [] });
+    });
+
+    it('shows what the other window saved on refresh, without saving it again', () => {
+      const theirs = { attempts: [makeAttempt()], outcomes: [] };
+      const save = vi.fn();
+      const store = createStore({ attempts: [], outcomes: [] }, save, () => theirs);
+      const listener = vi.fn();
+      store.subscribe(listener);
+      store.refresh();
+      expect(store.state.value).toBe(theirs);
+      expect(listener).toHaveBeenCalledWith(theirs, { attempts: [], outcomes: [] });
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it("saves nothing when it can't read what the other window saved", () => {
+      const save = vi.fn();
+      const store = createStore({ attempts: [], outcomes: [] }, save, () => {
+        throw new Error('newer version');
+      });
+      expect(() => store.addAttempt(input)).toThrow('newer version');
+      expect(save).not.toHaveBeenCalled();
+      expect(store.state.value.attempts).toEqual([]);
+    });
+  });
+
   it('stops notifying after unsubscribe', () => {
     const { store } = setup();
     const listener = vi.fn();

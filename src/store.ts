@@ -14,6 +14,9 @@ export type Listener = (state: State, prev: State) => void;
  * App state plus the only functions that change it. Every change replaces the state
  * (arrays are never mutated, so `state.attempts !== prev.attempts` means attempts changed),
  * saves it, then publishes it: views read `state` (a signal), others can `subscribe`.
+ *
+ * The app can be open in more than one window, all saving to the same place. So every change
+ * first takes in what other windows saved (`changes`) and is made on that, never on stale data.
  */
 export interface Store {
   /** The current state; components that read it update when it changes. */
@@ -27,18 +30,36 @@ export interface Store {
   addOutcome(outcome: Outcome): void;
   /** Replaces everything (an imported backup). */
   replaceAll(state: State): void;
+  /** Takes in what other windows saved, if anything. */
+  refresh(): void;
 }
 
-export function createStore(initial: State, save: (state: State) => void): Store {
+export function createStore(
+  initial: State,
+  save: (state: State) => void,
+  /** What other windows saved since this one last loaded or saved, or null if nothing. */
+  changes: () => State | null = () => null,
+): Store {
   const current = signal(initial);
   const listeners = new Set<Listener>();
 
-  function setState(next: State) {
+  function publish(next: State) {
     const prev = current.peek();
-    // Save first: if saving fails, nothing changes on screen.
-    save(next);
     current.value = next;
     listeners.forEach((listener) => listener(next, prev));
+  }
+
+  /** The up-to-date state: what this window has, or what another window saved since. */
+  function latest(): State {
+    const changed = changes();
+    if (changed) publish(changed);
+    return current.peek();
+  }
+
+  function setState(next: State) {
+    // Save first: if saving fails, nothing changes on screen.
+    save(next);
+    publish(next);
   }
 
   return {
@@ -51,13 +72,13 @@ export function createStore(initial: State, save: (state: State) => void): Store
 
     addAttempt(input) {
       const attempt = createAttempt(input);
-      const state = current.peek();
+      const state = latest();
       setState({ ...state, attempts: [...state.attempts, attempt] });
       return attempt;
     },
 
     updateAttempt(id, input) {
-      const state = current.peek();
+      const state = latest();
       setState({
         ...state,
         attempts: state.attempts.map((a) => (a.id === id ? withChanges(a, input) : a)),
@@ -65,18 +86,22 @@ export function createStore(initial: State, save: (state: State) => void): Store
     },
 
     deleteAttempt(id) {
-      const state = current.peek();
+      const state = latest();
       setState({ ...state, attempts: state.attempts.filter((a) => a.id !== id) });
     },
 
     addOutcome(outcome) {
-      const state = current.peek();
+      const state = latest();
       if (state.outcomes.some((o) => o.name === outcome.name)) return;
       setState({ ...state, outcomes: [...state.outcomes, outcome] });
     },
 
     replaceAll(state) {
       setState(state);
+    },
+
+    refresh() {
+      latest();
     },
   };
 }

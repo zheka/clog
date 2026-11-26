@@ -32,6 +32,37 @@ test('starts empty, logs a first attempt, and keeps it after a reload', async ({
   await expect(page.locator('.attempt-card')).toContainText('flash');
 });
 
+test('two windows (the installed app and a tab) keep each other’s attempts', async ({
+  context,
+}) => {
+  async function logAttempt(page: Page, grade: string) {
+    await page.locator('#newAttemptBtn').click();
+    // the location is prefilled (and its section collapsed) after the first attempt
+    if (await page.locator('#locationInput').isVisible()) {
+      await page.locator('#locationInput').fill('Demo Gym');
+    }
+    await page.locator('#field-grade').fill(grade);
+    await page.locator('#outcomeInput').fill('flash');
+    // a new-outcome chip the first time, then the outcome the other window created
+    const chips = '#outcomeChips .chip, #newOutcomeChips .chip';
+    await page
+      .locator(chips, { hasText: /^flash$/ })
+      .first()
+      .click();
+    await expect(page.locator('#attemptSheet')).not.toHaveClass(/active/);
+  }
+  const app = await context.newPage();
+  await app.goto('');
+  const tab = await context.newPage();
+  await tab.goto('');
+  await logAttempt(app, '6a');
+  await expect(tab.locator('.attempt-card')).toHaveCount(1); // shown without a reload
+  await logAttempt(tab, '6b');
+  await expect(app.locator('.attempt-card')).toHaveCount(2);
+  await app.reload();
+  await expect(app.locator('.attempt-card')).toHaveCount(2);
+});
+
 test('imports a backup: sessions newest first, only the newest expanded', async ({ page }) => {
   await page.goto('');
   await importBackup(page);

@@ -219,6 +219,12 @@ follows: every key it keeps is `clog` or starts with `clog-`, and it removes onl
 menu shows the size of the saved data and turns it red past 1 MB (1 million characters, about
 7,000 attempts).
 
+**More than one window:** the installed app and a browser tab (or two tabs) share the saved
+data. Every change first takes in what another window saved since this one last read or wrote
+it, so no window saves over another's attempts with stale data. A window also shows another's
+saves when they happen and when it comes back to the front. If another window saved data this
+one can't read (a newer version of the app), a change is refused with a popup asking to reload.
+
 On every load the data is **checked exactly like an import**. **Planned:** after a schema
 change, old saved data is migrated silently on load.
 

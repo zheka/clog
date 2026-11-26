@@ -181,3 +181,18 @@ instead of `vh` (Safari's toolbars), app width up to 480px (the Pro Max models w
 of the 🟢🔴⚪ emoji on new-outcome chips, 16px input text, reset iOS button/input styling,
 `:active` instead of `:hover` feedback, and a touch listener so iPhone shows it. An e2e test
 checks the layout at 375, 393, 412 and 440px.
+
+## 2026-11-26 · Two windows lost attempts
+
+A user reported lost data on a Pixel 9a. Found: with the app open in two windows (installed app
+and a Chrome tab, or a tab kept in the background), each window kept its own copy and saved the
+whole of it, so a save in one window erased what the other had logged since it loaded.
+
+- **Every change is made on the latest saved data:** before changing anything, the store takes
+  in what another window saved (compared by the saved text). Windows also refresh on the
+  `storage` event and when brought to the front.
+- **Data a window can't read is never saved over** (e.g. a newer version saved it): the change
+  is refused with a popup asking to reload.
+
+**Rejected:** a lock so only one window can write (the installed app and a forgotten tab would
+block each other); per-record merging (not needed while every change starts from the latest data).
