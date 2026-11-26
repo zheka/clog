@@ -384,7 +384,11 @@ describe('typing an outcome', () => {
     expect(newRowVisible()).toBe(true);
     type('outcomeInput', '  Fell At Crux ');
     expect(texts('#outcomeChips .chip')).toEqual([]);
-    expect(texts('#newOutcomeChips .chip')).toEqual(['fell at crux', 'fell at crux', 'fell at crux']);
+    expect(texts('#newOutcomeChips .chip')).toEqual([
+      'fell at crux',
+      'fell at crux',
+      'fell at crux',
+    ]);
     expect(newChips().map((c) => c.className)).toEqual([
       'chip success new-outcome',
       'chip failure new-outcome',
