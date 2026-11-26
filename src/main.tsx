@@ -12,6 +12,10 @@ import { createMenuSheet } from './ui/MenuSheet';
 import { alertStorageProblem } from './ui/dom';
 import { showProblemScreen } from './ui/ProblemScreen';
 
+// iPhone (Safari/WebKit) applies :active styles, the tap feedback on chips and buttons, only
+// when the page listens for touches; Android Chrome always does.
+document.addEventListener('touchstart', () => {}, { passive: true });
+
 // Offline support and updates work even when the saved data can't be used.
 const updates = setupUpdates();
 requestPersistentStorage();

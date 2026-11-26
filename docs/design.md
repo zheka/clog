@@ -265,7 +265,8 @@ mistake: fix and deploy) or reset and keep logging.
 - The outcome input **starts empty** (the tap is the save); the previous outcome, or when editing
   the attempt's own, is highlighted.
 - **While typing**, only matching outcomes are shown (no backfill). For a name that doesn't
-  exist yet, a row below offers `🟢 name`, `🔴 name`, `⚪ name`: tapping one creates the outcome
+  exist yet, a row below offers the name three times, each chip in a category's colour with a dot before
+  the name: tapping one creates the outcome
   in that category and saves the attempt.
 
 ### Saving and deleting
@@ -292,6 +293,16 @@ mistake: fix and deploy) or reset and keep logging.
   lists as a badge, and the outcome badge in its category colour.
 - Only the newest group starts expanded; groups reset to that whenever attempts change. A
   collapsed group builds no cards. Expanding is instant.
+
+## Phones
+
+The same layout on Android (Pixel 8a/9a, 412px wide) and iPhone (375–440px): the app is full
+width up to 480px; the header, sheets, + button and list keep clear of the notch, status bar,
+home indicator and gesture bar (safe-area insets, `viewport-fit=cover`); the installed iPhone app
+draws under a translucent status bar like Android's coloured one. Icons are SVG and category marks
+are CSS dots, not font glyphs or emoji, which differ between Roboto/Noto and SF/Apple. Inputs use
+16px text (iPhone zooms into smaller), native control styling is reset, tap feedback uses
+`:active` (sticky `:hover` is dropped on touch screens) and works on iPhone too.
 
 ## Backup menu
 

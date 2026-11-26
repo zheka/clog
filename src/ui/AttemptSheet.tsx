@@ -4,6 +4,7 @@ import type { AttemptForm } from './attemptForm';
 import { Chevron } from './Chevron';
 import { OutcomeField } from './OutcomeField';
 import { TextField } from './TextField';
+import { Icon } from './Icon';
 import { TwoTapButton } from './TwoTapButton';
 
 /**
@@ -28,8 +29,13 @@ export function AttemptSheet({ form, store }: { form: AttemptForm; store: Store 
           <span id="attemptSheetTitle" class="modal-title">
             {editing ? 'Edit Attempt' : 'New Attempt'}
           </span>
-          <button id="closeAttemptSheetBtn" class="close-btn" onClick={form.close}>
-            &times;
+          <button
+            id="closeAttemptSheetBtn"
+            class="close-btn"
+            onClick={form.close}
+            aria-label="Close"
+          >
+            <Icon name="close" />
           </button>
         </div>
 

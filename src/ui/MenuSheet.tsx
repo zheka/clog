@@ -5,6 +5,7 @@ import { savedSize, SIZE_WARNING_CHARS } from '../data/storage';
 import type { UpdateStatus, Updates } from '../pwa';
 import type { Store } from '../store';
 import { downloadFile } from './dom';
+import { Icon } from './Icon';
 
 const UPDATE_TEXT: Record<UpdateStatus, string> = {
   unavailable: 'updates work in the installed app',
@@ -78,8 +79,8 @@ export function createMenuSheet(store: Store, updates: Updates) {
         <div class="modal-sheet">
           <div class="modal-header">
             <span class="modal-title">Data & Backup</span>
-            <button id="closeMenuSheetBtn" class="close-btn" onClick={close}>
-              &times;
+            <button id="closeMenuSheetBtn" class="close-btn" onClick={close} aria-label="Close">
+              <Icon name="close" />
             </button>
           </div>
           <div class="menu-actions">

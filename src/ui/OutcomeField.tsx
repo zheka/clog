@@ -2,13 +2,11 @@ import { config } from '../config';
 import { getCategory } from '../core/outcomes';
 import { suggestOutcomes } from '../core/suggestions';
 import { normalizeName } from '../core/text';
-import { CATEGORIES, type Category } from '../core/types';
+import { CATEGORIES } from '../core/types';
 import type { Store } from '../store';
 import type { AttemptForm } from './attemptForm';
 import { ChipRow } from './ChipRow';
 import { DoneInput } from './DoneInput';
-
-const CATEGORY_MARK: Record<Category, string> = { success: '🟢', failure: '🔴', work: '⚪' };
 
 /**
  * The outcome: tapping a chip saves the attempt. No text: recent outcomes. While typing: only
@@ -67,7 +65,7 @@ export function OutcomeField({ form, store }: { form: AttemptForm; store: Store 
               data-category={category}
               onClick={() => form.addOutcomeAndLog(name, category)}
             >
-              {`${CATEGORY_MARK[category]} ${name}`}
+              {name}
             </span>
           ))}
       </ChipRow>

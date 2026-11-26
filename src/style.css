@@ -18,6 +18,23 @@
   --chip-height: 48px;
   --chip-radius: 24px;
   --chip-font-size: 1rem;
+  /* Widest the app gets: every phone (iPhone SE 375px to Pro Max 440px, Pixel 412px) is full
+     width; only tablets and desktops get a centred column. */
+  --app-width: 480px;
+  /* Safe areas: notch / status bar, home indicator / gesture bar, and the sides in landscape.
+     Zero where the browser doesn't draw under them (needs viewport-fit=cover, index.html). */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  color-scheme: dark;
+}
+
+html {
+  /* iPhone enlarges text in landscape unless told not to */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  background-color: var(--bg);
 }
 
 /* The hidden attribute always wins, even over rules that set display (e.g. .problem-screen). */
@@ -33,20 +50,46 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Same look on every engine: no iOS button/input styling (blue text, inner shadow, own font). */
+button,
+input {
+  font: inherit;
+  color: inherit;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+button {
+  touch-action: manipulation;
+}
+
+/* The line icons (Icon.tsx), in the text colour of their button */
+.icon {
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  stroke-width: 2;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 body {
   background-color: var(--bg);
   color: var(--text);
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
   min-height: 100vh;
+  min-height: 100dvh;
   overflow-x: hidden;
 }
 
 .app-container {
   width: 100%;
-  max-width: 412px;
+  max-width: var(--app-width);
+  /* centred on wide screens; always full width on a phone, whatever the content (body used to
+     centre #app, which then shrank to its content: 282px for an empty history) */
+  margin: 0 auto;
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   position: relative;
@@ -56,6 +99,10 @@ body {
 
 header {
   padding: 16px;
+  /* under the status bar / notch on iPhone; the bar's area takes the header's colour */
+  padding-top: calc(16px + var(--safe-top));
+  padding-left: calc(16px + var(--safe-left));
+  padding-right: calc(16px + var(--safe-right));
   background: var(--card-bg);
   border-bottom: 1px solid var(--border);
   position: sticky;
@@ -86,25 +133,18 @@ h1 {
   transition: all 0.15s ease;
 }
 
-.menu-btn:hover {
+.menu-btn:active {
   border-color: var(--primary);
   color: var(--primary);
-}
-
-.menu-btn svg {
-  width: 20px;
-  height: 20px;
-  stroke: currentColor;
-  stroke-width: 2;
-  fill: none;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 main {
   flex: 1;
   padding: 16px;
-  padding-bottom: 90px;
+  padding-left: calc(16px + var(--safe-left));
+  padding-right: calc(16px + var(--safe-right));
+  /* room to scroll the last card above the + button */
+  padding-bottom: calc(90px + var(--safe-bottom));
 }
 
 .history-list {
@@ -139,6 +179,7 @@ main {
   color: var(--text);
   padding: 12px 0;
   cursor: pointer;
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -257,7 +298,7 @@ main {
   transition: all 0.15s ease;
 }
 
-.edit-btn:hover {
+.edit-btn:active {
   border-color: var(--primary);
   color: var(--primary);
 }
@@ -265,15 +306,16 @@ main {
 /* Floating Add Button */
 .fab {
   position: fixed;
-  bottom: 20px;
-  right: calc(50% - 186px);
+  /* 20px from the corner of the screen, or of the app column on a wide screen; above the
+     home indicator / gesture bar */
+  bottom: calc(20px + var(--safe-bottom));
+  right: max(calc(20px + var(--safe-right)), calc(50% - var(--app-width) / 2 + 20px));
   width: 56px;
   height: 56px;
   border-radius: 28px;
   background: var(--primary);
   color: white;
   border: none;
-  font-size: 1.8rem;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -282,10 +324,10 @@ main {
   z-index: 20;
 }
 
-@media (max-width: 412px) {
-  .fab {
-    right: 20px;
-  }
+.fab .icon {
+  width: 28px;
+  height: 28px;
+  stroke-width: 2.5;
 }
 
 /* Modal Sheet */
@@ -296,6 +338,7 @@ main {
   right: 0;
   bottom: 0;
   background: rgba(0, 0, 0, 0.75);
+  -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
   display: flex;
   justify-content: center;
@@ -315,16 +358,21 @@ main {
 .modal-sheet {
   background: var(--card-bg);
   width: 100%;
-  max-width: 412px;
+  max-width: var(--app-width);
   border-bottom-left-radius: 20px;
   border-bottom-right-radius: 20px;
   padding: 20px;
-  padding-top: calc(20px + env(safe-area-inset-top, 0px));
+  padding-top: calc(20px + var(--safe-top));
+  padding-left: calc(20px + var(--safe-left));
+  padding-right: calc(20px + var(--safe-right));
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
   transform: translateY(-100%);
   transition: transform 0.25s cubic-bezier(0.1, 0.9, 0.2, 1);
   max-height: 90vh;
+  max-height: 90dvh;
   overflow-y: auto;
+  /* scrolling the sheet never scrolls the history behind it */
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -345,13 +393,23 @@ main {
   font-weight: 700;
 }
 
+/* Same size as the menu button, so it's as easy to hit */
 .close-btn {
   background: none;
   border: none;
   color: var(--text-muted);
-  font-size: 1.5rem;
+  width: 38px;
+  height: 38px;
+  margin: -9px -9px -9px 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
   cursor: pointer;
-  line-height: 1;
+}
+
+.close-btn .icon {
+  width: 22px;
+  height: 22px;
 }
 
 /* The attempt form: the same 20px between every section (context, each field, outcome, actions) */
@@ -384,7 +442,8 @@ input[type='number'] {
   border: 1px solid var(--border);
   border-radius: 8px;
   color: var(--text);
-  font-size: 0.95rem;
+  /* 16px: iPhone zooms the page into any input with smaller text */
+  font-size: 1rem;
   outline: none;
 }
 
@@ -403,6 +462,7 @@ input[type='number']:focus {
   padding: 10px 12px;
   border-radius: 8px;
   cursor: pointer;
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -543,6 +603,7 @@ input[type='number']:focus {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  -webkit-user-select: none;
   user-select: none;
   transition: background 0.15s ease;
 }
@@ -559,6 +620,7 @@ input[type='number']:focus {
   font-size: var(--chip-font-size);
   font-weight: 600;
   cursor: pointer;
+  -webkit-user-select: none;
   user-select: none;
   border: 1px solid transparent;
   display: inline-flex;
@@ -620,7 +682,7 @@ input[type='number']:focus {
   text-align: center;
 }
 
-.delete-btn:hover {
+.delete-btn:active {
   background: rgba(239, 68, 68, 0.25);
 }
 
@@ -647,12 +709,9 @@ input[type='number']:focus {
   transition: all 0.15s ease;
 }
 
-.menu-action-btn:hover {
+.menu-action-btn:active {
   border-color: var(--primary);
   background: rgba(59, 130, 246, 0.1);
-}
-
-.menu-action-btn:active {
   transform: scale(0.99);
 }
 
@@ -755,6 +814,17 @@ input[type='number']:focus {
 .chip.current {
   outline: 2px solid var(--text);
   outline-offset: -2px;
+}
+
+/* New-outcome chips: a dot in the category colour before the name (a CSS dot, not an emoji,
+   which differs from phone to phone) */
+.chip.new-outcome::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 8px;
+  background: currentColor;
 }
 
 /* No fields (an activity without any): take no space */

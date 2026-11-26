@@ -72,6 +72,31 @@ test('layout on a phone: sheet at the top, one-line chip rows that scroll', asyn
   expect(chip!.width).toBeGreaterThanOrEqual(64);
 });
 
+test('same layout on every phone width (iPhone SE to Pro Max, Pixel 8a/9a)', async ({ page }) => {
+  await page.goto('');
+  await importBackup(page);
+  for (const width of [375, 393, 412, 440]) {
+    await page.setViewportSize({ width, height: 860 });
+    // full width, nothing sticks out sideways
+    const app = await page.locator('.app-container').boundingBox();
+    expect(app!.width, `${width}px`).toBe(width);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    // the + button keeps the same 20px corner gap
+    const fab = await page.locator('#newAttemptBtn').boundingBox();
+    expect(width - (fab!.x + fab!.width), `${width}px`).toBeCloseTo(20, 0);
+
+    await page.locator('#newAttemptBtn').click();
+    const sheet = await page.locator('#attemptSheet .modal-sheet').boundingBox();
+    expect(sheet!.width, `${width}px`).toBe(width);
+    // 16px text or more: iPhone zooms into inputs with smaller text
+    for (const input of await page.locator('#attemptSheet input[type="text"]').all()) {
+      const size = await input.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+      expect(size).toBeGreaterThanOrEqual(16);
+    }
+    await page.locator('#closeAttemptSheetBtn').click();
+  }
+});
+
 test('every app icon in the manifest and the page head loads', async ({ page, request }) => {
   // The icons are generated from public/icon.svg during the build (vite.config.ts).
   await page.goto('');

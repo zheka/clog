@@ -171,3 +171,13 @@ quota; clog follows their rules
 - Nothing else needed changing: the service worker and its caches are scoped to `/clog/`, and
   there are no cookies, secrets or third-party scripts. The Drive sync's token will fall under
   the same rules.
+
+## 2026-11-26 · Same look on Pixel and iPhone
+
+A polish pass so the app looks the same on a Pixel 8a/9a and on iPhones (see Phones in
+design.md): safe-area insets with `viewport-fit=cover` and a translucent iPhone status bar, `dvh`
+instead of `vh` (Safari's toolbars), app width up to 480px (the Pro Max models were boxed in at
+412px), SVG icons for menu, + and close (the close button got a 38px tap area), CSS dots instead
+of the 🟢🔴⚪ emoji on new-outcome chips, 16px input text, reset iOS button/input styling,
+`:active` instead of `:hover` feedback, and a touch listener so iPhone shows it. An e2e test
+checks the layout at 375, 393, 412 and 440px.
