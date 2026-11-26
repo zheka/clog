@@ -155,6 +155,10 @@ The PNG and ICO sizes are no longer committed: vite-plugin-pwa generates them fr
 `public/icon.svg` on every build (and in dev), and adds them to the manifest and the page head. A
 browser test checks that every listed icon loads.
 
+The installed app on a Pixel 9a kept the holds icon for days: Android only rebuilds an installed
+app's icon when the manifest changes, and the new PNGs had the old file names. The PNG names now
+end in a hash of `icon.svg` (`pwa-192x192-a3bc705b.png`), so each redrawing changes the manifest.
+
 ## 2026-11-22 · Shared origin
 
 All of `zheka.github.io`'s projects share one browser origin, and so `localStorage` and its
