@@ -124,6 +124,18 @@ describe('store', () => {
       expect(save).not.toHaveBeenCalled();
       expect(store.state.value.attempts).toEqual([]);
     });
+
+    it("replaces nothing when it can't read what the other window saved", () => {
+      const save = vi.fn();
+      const store = createStore({ attempts: [], outcomes: [] }, save, () => {
+        throw new Error('newer version');
+      });
+      expect(() => store.replaceAll({ attempts: [makeAttempt()], outcomes: [] })).toThrow(
+        'newer version',
+      );
+      expect(save).not.toHaveBeenCalled();
+      expect(store.state.value.attempts).toEqual([]);
+    });
   });
 
   it('stops notifying after unsubscribe', () => {

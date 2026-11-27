@@ -14,7 +14,13 @@ import {
   confirmMock,
   start,
   useAppTestSetup,
+  STORAGE_KEY,
 } from './test-app';
+
+const NEWER = JSON.stringify({ version: 'clog 9.0.0', outcomes: [], attempts: [] });
+const NEWER_PROBLEM =
+  "another window of the app saved data this one can't read. Reload the app.\n\n" +
+  'version "clog 9.0.0" is newer than this app (clog 0.1.0); update the app';
 
 useAppTestSetup();
 
@@ -106,6 +112,27 @@ describe('backup menu', () => {
       });
       expect($('menuSheet').classList.contains('active')).toBe(false);
     });
+
+    it('exports what another window saved meanwhile', async () => {
+      await start(undefined);
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ version: 'clog 0.1.0', outcomes: OUTCOMES, attempts: [attempt()] }),
+      );
+      $('openMenuBtn').click();
+      $('exportJsonBtn').click();
+      expect(alertMock).not.toHaveBeenCalled();
+      expect(JSON.parse(await blob!.text()).attempts).toEqual([attempt()]);
+    });
+
+    it("exports nothing when another window saved data this one can't read", async () => {
+      await start([attempt()]);
+      localStorage.setItem(STORAGE_KEY, NEWER);
+      $('openMenuBtn').click();
+      $('exportJsonBtn').click();
+      expect(alertMock).toHaveBeenCalledWith(`Couldn't export: ${NEWER_PROBLEM}`);
+      expect(blob).toBeUndefined();
+    });
   });
 
   describe('import', () => {
@@ -162,6 +189,40 @@ describe('backup menu', () => {
       await vi.waitFor(() => expect(alertMock).toHaveBeenCalled());
       expect(confirmMock).not.toHaveBeenCalled();
       expect(stored()).toHaveLength(2);
+    });
+
+    it('counts what another window saved meanwhile', async () => {
+      await start(undefined, null);
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ version: 'clog 0.1.0', outcomes: OUTCOMES, attempts: [attempt()] }),
+      );
+      importFile(JSON.stringify(backup));
+      await vi.waitFor(() => expect(alertMock).toHaveBeenCalled());
+      expect(confirmMock.mock.calls[0][0]).toMatch(/REPLACE your existing 1 local attempts/);
+      expect(stored()).toHaveLength(2);
+    });
+
+    it("replaces nothing that another window saved and this one can't read", async () => {
+      await start([attempt()]);
+      localStorage.setItem(STORAGE_KEY, NEWER);
+      importFile(JSON.stringify(backup));
+      await vi.waitFor(() => expect(alertMock).toHaveBeenCalled());
+      expect(alertMock).toHaveBeenCalledWith(`Couldn't import the backup: ${NEWER_PROBLEM}`);
+      expect(confirmMock).not.toHaveBeenCalled();
+      expect(localStorage.getItem(STORAGE_KEY)).toBe(NEWER);
+    });
+
+    it("replaces nothing when another window saves data this one can't read during the question", async () => {
+      await start([attempt()]);
+      confirmMock.mockImplementation(() => {
+        localStorage.setItem(STORAGE_KEY, NEWER);
+        return true;
+      });
+      importFile(JSON.stringify(backup));
+      await vi.waitFor(() => expect(alertMock).toHaveBeenCalled());
+      expect(alertMock).toHaveBeenCalledWith(`Couldn't import the backup: ${NEWER_PROBLEM}`);
+      expect(localStorage.getItem(STORAGE_KEY)).toBe(NEWER);
     });
 
     it('refuses files with problems, listing them, and keeps everything', async () => {

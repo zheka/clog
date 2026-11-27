@@ -4,7 +4,7 @@ import { backupFileName, createBackup, parseBackup } from '../data/backup';
 import { savedSize, SIZE_WARNING_CHARS } from '../data/storage';
 import type { UpdateStatus, Updates } from '../pwa';
 import type { Store } from '../store';
-import { downloadFile } from './dom';
+import { alertStorageProblem, downloadFile } from './dom';
 import { Icon } from './Icon';
 
 const UPDATE_TEXT: Record<UpdateStatus, string> = {
@@ -28,7 +28,20 @@ export function createMenuSheet(store: Store, updates: Updates) {
     const fileInput = useRef<HTMLInputElement>(null);
     const close = () => (open.value = false);
 
+    /** Takes in what other windows saved; false (after a popup) if that can't be done. */
+    function refreshed(what: string): boolean {
+      try {
+        store.refresh();
+        return true;
+      } catch (err) {
+        alertStorageProblem(what, err);
+        return false;
+      }
+    }
+
     function exportBackup() {
+      // Export what is saved now, including what another window saved since.
+      if (!refreshed("Couldn't export")) return;
       const { attempts, outcomes } = store.state.peek();
       if (attempts.length === 0) {
         alert('No attempts to export.');
@@ -40,7 +53,15 @@ export function createMenuSheet(store: Store, updates: Updates) {
     }
 
     function importBackup(text: string) {
-      const backup = parseBackup(text);
+      let backup;
+      try {
+        backup = parseBackup(text);
+      } catch (err) {
+        alert('Failed to import JSON file: ' + (err as Error).message);
+        return;
+      }
+      // Count (and later replace) what is saved now, including what another window saved since.
+      if (!refreshed("Couldn't import the backup")) return;
       const existing = store.state.peek().attempts.length;
       if (
         existing > 0 &&
@@ -50,7 +71,12 @@ export function createMenuSheet(store: Store, updates: Updates) {
       ) {
         return;
       }
-      store.replaceAll(backup);
+      try {
+        store.replaceAll(backup);
+      } catch (err) {
+        alertStorageProblem("Couldn't import the backup", err);
+        return;
+      }
       close();
       alert(`Successfully imported ${backup.attempts.length} attempts.`);
     }
@@ -62,6 +88,7 @@ export function createMenuSheet(store: Store, updates: Updates) {
       try {
         importBackup(await file.text());
       } catch (err) {
+        // reading the file failed (importBackup reports its own problems)
         alert('Failed to import JSON file: ' + (err as Error).message);
       } finally {
         input.value = ''; // allow choosing the same file again

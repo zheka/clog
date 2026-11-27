@@ -97,6 +97,7 @@ export function createStore(
     },
 
     replaceAll(state) {
+      latest(); // throws, saving nothing, when another window saved data this one can't read
       setState(state);
     },
 
