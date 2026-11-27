@@ -61,9 +61,15 @@ try {
 if (loaded?.ok) {
   startApp(loaded);
 } else if (loaded) {
-  showProblemScreen(loaded.problems, loaded.raw, () => {
-    clearData(); // if this throws, the problem screen stays (see ProblemScreen)
-    startApp({ attempts: [], outcomes: [] });
+  showProblemScreen({
+    problems: loaded.problems,
+    raw: loaded.raw,
+    newer: loaded.newer,
+    updates,
+    onStartFresh: () => {
+      clearData(); // if this throws, the problem screen stays (see ProblemScreen)
+      startApp({ attempts: [], outcomes: [] });
+    },
   });
 }
 

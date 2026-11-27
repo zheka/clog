@@ -62,6 +62,27 @@ describe('updates', () => {
     expect(updateSW).toHaveBeenCalledWith(true);
   });
 
+  it('updates on request: checks first, then switches to the new version if one came', async () => {
+    const reg: FakeRegistration = { update: vi.fn(async () => {}), waiting: null };
+    const { updates, updateSW } = await setup(reg);
+    await updates.update();
+    expect(reg.update).toHaveBeenCalledTimes(1);
+    expect(updateSW).not.toHaveBeenCalled(); // nothing new yet
+    expect(updates.status()).toBe('up-to-date');
+    reg.waiting = {};
+    await updates.update();
+    expect(updateSW).toHaveBeenCalledWith(true);
+  });
+
+  it('updates a waiting version right away, without checking', async () => {
+    const reg: FakeRegistration = { update: vi.fn(async () => {}) };
+    const { updates, updateSW, options } = await setup(reg);
+    options.onNeedRefresh();
+    await updates.update();
+    expect(reg.update).not.toHaveBeenCalled();
+    expect(updateSW).toHaveBeenCalledWith(true);
+  });
+
   it('reports a failed check as offline', async () => {
     const { updates } = await setup({ update: vi.fn(async () => Promise.reject(new Error('x'))) });
     await updates.check();

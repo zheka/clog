@@ -94,6 +94,25 @@ describe('saved data that cannot be used', () => {
     expect($('historyList')).toBeNull();
   });
 
+  it('saved by a newer version: offers an update, never starting fresh', async () => {
+    await start(undefined, null, { clog: JSON.stringify({ ...valid, version: 'clog 0.2.0' }) });
+    expect(inProblemMode()).toBe(true);
+    expect($('problemScreen').querySelector('h2')!.textContent).toBe(
+      'Saved by a newer version of the app',
+    );
+    expect(problemsShown()).toMatch(/^version "clog 0\.2\.0" is newer than this app/);
+    expect(visible('updateAppBtn')).toBe(true);
+    expect(visible('downloadSavedDataBtn')).toBe(true);
+    expect($('startFreshBtn')).toBeNull();
+    expect($('updateAppHint')).toBeNull(); // nothing to say before a tap
+  });
+
+  it('data that is just broken gets no update button', async () => {
+    await start(undefined, null, { clog: JSON.stringify({ ...valid, version: 'clog 0.0.9' }) });
+    expect($('updateAppBtn')).toBeNull();
+    expect(visible('startFreshBtn')).toBe(true);
+  });
+
   it('downloads the saved data unchanged and keeps it', async () => {
     const raw = '{oops';
     let blob: Blob | undefined;

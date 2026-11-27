@@ -200,3 +200,16 @@ whole of it, so a save in one window erased what the other had logged since it l
 
 **Rejected:** a lock so only one window can write (the installed app and a forgotten tab would
 block each other); per-record merging (not needed while every change starts from the latest data).
+
+## 2026-11-27 · Newer saved data: update, don't start fresh
+
+Found in an audit: data saved by a newer version of the app (the next schema change, e.g. for
+sync) showed the same problem screen as broken data, whose only way to keep logging was **Start
+fresh**, which deletes it. This happens whenever two windows run different versions: the
+installed app switches to a new version only on its next launch, while a browser tab may
+already run it. So a two-tap mistake in the gym would have wiped a valid log.
+
+- The problem screen tells the two cases apart. For newer data it offers **Update app** and
+  **Download saved data**; Start fresh is not offered.
+- **Rejected:** keeping Start fresh for newer data as a last resort (being stuck offline on an
+  old version is better than deleting valid data; the other window still works).

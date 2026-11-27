@@ -1,5 +1,5 @@
 import type { Attempt, Outcome } from '../core/types';
-import { validateBackup, VERSION_TAG } from './backup';
+import { isNewerVersion, validateBackup, VERSION_TAG } from './backup';
 
 /** All app data lives under one key, shaped like a backup (without `exportedAt`). */
 const STORAGE_KEY = 'clog';
@@ -18,8 +18,11 @@ export class OtherWindowError extends Error {}
 
 export type LoadResult =
   | { ok: true; attempts: Attempt[]; outcomes: Outcome[] }
-  /** The saved data can't be used: `raw` is the saved text, unchanged. */
-  | { ok: false; problems: string[]; raw: string };
+  /**
+   * The saved data can't be used: `raw` is the saved text, unchanged. `newer`: a newer version
+   * of the app saved it, so the data is fine and updating this app is the fix.
+   */
+  | { ok: false; problems: string[]; raw: string; newer: boolean };
 
 /**
  * Reads saved data; starts empty when there is none. The data is checked like an import
@@ -56,10 +59,21 @@ function parse(raw: string | null): LoadResult {
   try {
     data = JSON.parse(raw);
   } catch (err) {
-    return { ok: false, problems: [`not valid JSON: ${(err as Error).message}`], raw };
+    return {
+      ok: false,
+      problems: [`not valid JSON: ${(err as Error).message}`],
+      raw,
+      newer: false,
+    };
   }
   const problems = validateBackup(data);
-  if (problems.length > 0) return { ok: false, problems, raw };
+  if (problems.length > 0) {
+    const newer =
+      typeof data === 'object' &&
+      data !== null &&
+      isNewerVersion((data as { version?: unknown }).version);
+    return { ok: false, problems, raw, newer };
+  }
   const { attempts, outcomes } = data as { attempts: Attempt[]; outcomes: Outcome[] };
   return { ok: true, attempts, outcomes };
 }

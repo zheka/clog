@@ -40,21 +40,36 @@ export class BackupError extends Error {
 }
 
 const VERSION_PATTERN = /^clog (\d+)\.(\d+)\.(\d+)$/;
+const OURS = SCHEMA_VERSION.split('.').map(Number);
+
+/** [major, minor, patch] of a clog version, or null if it isn't one. */
+function parseVersion(version: unknown): number[] | null {
+  const match = typeof version === 'string' ? VERSION_PATTERN.exec(version) : null;
+  return match ? match.slice(1).map(Number) : null;
+}
+
+/** Whether a version was written by a newer app than this one (updating the app reads it). */
+export function isNewerVersion(version: unknown): boolean {
+  const parsed = parseVersion(version);
+  if (!parsed) return false;
+  const [major, minor, patch] = parsed;
+  return (
+    major > OURS[0] ||
+    (major === OURS[0] && minor > OURS[1]) ||
+    (major === OURS[0] && minor === OURS[1] && patch > OURS[2])
+  );
+}
 
 /** Why a version can't be read by this app, or null if it can. */
 export function versionProblem(version: unknown): string | null {
-  const ours = SCHEMA_VERSION.split('.').map(Number);
-  const match = typeof version === 'string' ? VERSION_PATTERN.exec(version) : null;
-  if (!match) {
+  const parsed = parseVersion(version);
+  if (!parsed) {
     return `version ${JSON.stringify(version)} is not a clog backup version (expected "${VERSION_TAG}"); convert old files first`;
   }
-  const [major, minor, patch] = match.slice(1).map(Number);
-  const newer =
-    major > ours[0] ||
-    (major === ours[0] && minor > ours[1]) ||
-    (major === ours[0] && minor === ours[1] && patch > ours[2]);
-  if (newer) return `version "${version}" is newer than this app (${VERSION_TAG}); update the app`;
-  if (major !== ours[0] || minor !== ours[1]) {
+  const [major, minor] = parsed;
+  if (isNewerVersion(version))
+    return `version "${version}" is newer than this app (${VERSION_TAG}); update the app`;
+  if (major !== OURS[0] || minor !== OURS[1]) {
     return `version "${version}" is older than this app (${VERSION_TAG}); upgrade the file first`;
   }
   return null;

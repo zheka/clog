@@ -7,6 +7,7 @@ import {
   parseBackup,
   validateBackup,
   versionProblem,
+  isNewerVersion,
 } from './backup';
 
 const outcomes: Outcome[] = [
@@ -76,6 +77,18 @@ describe('versionProblem', () => {
     expect(versionProblem('clog 0.2.0')).toMatch(/newer/);
     expect(versionProblem('clog 1.0.0')).toMatch(/newer/);
     expect(versionProblem('clog 0.0.9')).toMatch(/older than this app/);
+  });
+});
+
+describe('isNewerVersion', () => {
+  it('is true only for clog versions above ours', () => {
+    expect(isNewerVersion('clog 0.1.1')).toBe(true);
+    expect(isNewerVersion('clog 0.2.0')).toBe(true);
+    expect(isNewerVersion('clog 1.0.0')).toBe(true);
+    expect(isNewerVersion('clog 0.1.0')).toBe(false);
+    expect(isNewerVersion('clog 0.0.9')).toBe(false);
+    expect(isNewerVersion('9.9.9')).toBe(false);
+    expect(isNewerVersion(undefined)).toBe(false);
   });
 });
 

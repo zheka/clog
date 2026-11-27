@@ -19,6 +19,11 @@ export interface Updates {
   check(): Promise<void>;
   /** Switches to the waiting new version (reloads the page). */
   apply(): void;
+  /**
+   * Gets the newest version now: checks if none is waiting yet, then switches to it. Without a
+   * service worker (a plain browser tab), reloads the page, which loads the newest version.
+   */
+  update(): Promise<void>;
 }
 
 export function setupUpdates(): Updates {
@@ -43,21 +48,33 @@ export function setupUpdates(): Updates {
     });
   }
 
+  async function check() {
+    if (!registration || status === 'ready') return;
+    set('checking');
+    try {
+      await registration.update();
+      if (status === 'checking') set(registration.waiting ? 'ready' : 'up-to-date');
+    } catch {
+      set('offline');
+    }
+  }
+
+  function apply() {
+    if (status === 'ready') updateSW?.(true);
+  }
+
   return {
     status: () => status,
     subscribe: (listener) => listeners.add(listener),
-    async check() {
-      if (!registration || status === 'ready') return;
-      set('checking');
-      try {
-        await registration.update();
-        if (status === 'checking') set(registration.waiting ? 'ready' : 'up-to-date');
-      } catch {
-        set('offline');
+    check,
+    apply,
+    async update() {
+      if (status === 'unavailable') {
+        location.reload();
+        return;
       }
-    },
-    apply() {
-      if (status === 'ready') updateSW?.(true);
+      await check();
+      apply();
     },
   };
 }

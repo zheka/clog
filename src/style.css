@@ -796,6 +796,17 @@ input[type='number']:focus {
   border: none;
 }
 
+.problem-btn.secondary {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.problem-screen .problem-hint {
+  margin-top: -4px;
+  text-align: center;
+}
+
 .problem-btn.danger {
   background: rgba(239, 68, 68, 0.15);
   color: var(--failure);
