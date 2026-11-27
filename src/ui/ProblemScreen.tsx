@@ -1,29 +1,12 @@
 import { signal } from '@preact/signals';
 import { useLayoutEffect } from 'preact/hooks';
 import type { UpdateStatus, Updates } from '../pwa';
-import { alertStorageProblem, downloadFile } from './dom';
+import type { Store } from '../store';
+import { downloadFile, reported } from './dom';
 import { TwoTapButton } from './TwoTapButton';
 
-interface Problem {
-  problems: string[];
-  /** The saved text, unchanged. */
-  raw: string;
-  /** A newer version of the app saved the data: it is fine, this app needs updating. */
-  newer: boolean;
-  onStartFresh: () => void;
-  updates: Updates;
-}
-
-const current = signal<Problem | null>(null);
-const updateStatus = signal<UpdateStatus>('unavailable');
 /** The Update button was tapped: from then on, its hint says how it went. */
 const updateTapped = signal(false);
-
-export function showProblemScreen(problem: Problem) {
-  updateStatus.value = problem.updates.status();
-  problem.updates.subscribe((status) => (updateStatus.value = status));
-  current.value = problem;
-}
 
 /** Under the Update button: what the last tap did, when it didn't update. */
 const UPDATE_HINT: Partial<Record<UpdateStatus, string>> = {
@@ -32,18 +15,19 @@ const UPDATE_HINT: Partial<Record<UpdateStatus, string>> = {
 };
 
 /**
- * Hidden until `showProblemScreen`. Shown instead of the app when the saved data can't be used.
- * Saved by a newer version of the app: update the app (the data is fine and is never deleted
- * here). Otherwise: download the data, or start fresh.
+ * Shown instead of the app while the saved data can't be used (at start, or when another window
+ * saves data this one can't read). Saved by a newer version of the app: update the app (the data
+ * is fine and is never deleted here). Otherwise: download the data, or start fresh.
  */
-export function ProblemScreen() {
-  const problem = current.value;
+export function ProblemScreen({ store, updates }: { store: Store | null; updates: Updates }) {
+  const status = store?.status.value;
+  const problem = status?.kind === 'problem' ? status : null;
   // Hides the rest of the app (see .problem-mode in style.css), before the page is shown.
   useLayoutEffect(() => {
     document.body.classList.toggle('problem-mode', problem !== null);
   }, [problem]);
   const newer = problem?.newer ?? false;
-  const hint = updateTapped.value ? UPDATE_HINT[updateStatus.value] : undefined;
+  const hint = updateTapped.value ? UPDATE_HINT[updates.status.value] : undefined;
   return (
     <section id="problemScreen" class="problem-screen" hidden={!problem}>
       {newer ? (
@@ -74,7 +58,7 @@ export function ProblemScreen() {
             class="problem-btn"
             onClick={() => {
               updateTapped.value = true;
-              void problem?.updates.update();
+              void updates.update();
             }}
           >
             Update app
@@ -109,13 +93,7 @@ export function ProblemScreen() {
           label="Start fresh"
           confirmLabel="Tap again to delete saved data"
           onConfirm={() => {
-            if (!problem) return;
-            try {
-              problem.onStartFresh();
-              current.value = null;
-            } catch (err) {
-              alertStorageProblem("Couldn't delete the saved data", err);
-            }
+            if (store) reported(store.startFresh(), "Couldn't delete the saved data");
           }}
         />
       )}

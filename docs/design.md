@@ -223,7 +223,9 @@ menu shows the size of the saved data and turns it red past 1 MB (1 million char
 data. Every change first takes in what another window saved since this one last read or wrote
 it, so no window saves over another's attempts with stale data. A window also shows another's
 saves when they happen and when it comes back to the front. If another window saved data this
-one can't read (a newer version of the app), a change is refused with a popup asking to reload.
+one can't read (a newer version of the app), nothing is saved over it and the problem screen
+(below) replaces the app, mid-session too: usually as soon as the window comes to the front,
+at the latest on the next change (whose attempt is then entered again after updating).
 
 On every load the data is **checked exactly like an import**. **Planned:** after a schema
 change, old saved data is migrated silently on load.
@@ -288,6 +290,9 @@ or checks and reloads; offline it says so) and **Download saved data**, but **no
   blocked for the site). Saving or deleting then changes nothing and the sheet stays open with
   what was entered. If the storage can't be read at start, the app doesn't start (so it can't
   overwrite data that is only unreadable for now); a reload after allowing storage starts it.
+- **Editing an attempt another window deleted** is refused with a popup ("it was deleted in
+  another window") and the sheet closes; nothing is saved. Deleting an attempt that is already
+  gone counts as done.
 - **Editing keeps fields the form doesn't show** (defined but not listed for the activity).
   Fields the previous activity listed and the new one doesn't are dropped (kilter → boulder
   drops the angle).

@@ -25,8 +25,9 @@ npm run preview    # serve dist/ at http://localhost:4190/clog/ (try offline mod
 ```
 index.html            page head and the #app mount point
 src/
-  main.tsx            startup: load data, create the store and views, render the App
-  store.ts            app state (a signal) + the only functions that change it
+  main.tsx            startup: create the store and views, render the App
+  store.ts            saved data: state and status (signals), the only functions that change
+                      it (they return a Result, never throw), and keeping windows in step
   config.ts           what the app offers: activities and their fields (edit here)
   core/               pure logic, no DOM or storage
     types.ts            Attempt, Outcome, Kind, Category
@@ -36,7 +37,7 @@ src/
     suggestions.ts      location/grade suggestions, quick-pick outcomes
     sessions.ts         grouping attempts into sessions
   data/
-    storage.ts          localStorage read/write
+    storage.ts          where the saved text lives (localStorage), parsing and checking it
     backup.ts           JSON backup format "clog 0.1.0" (export, strict import)
   ui/                 Preact components
     App.tsx             the page: header, problem screen, history, + button, sheets
@@ -61,6 +62,8 @@ See [docs/design.md](docs/design.md) for how the app works and
 [docs/decisions.md](docs/decisions.md) for why.
 
 Data flows one way: UI event → store action → new state → saved → views that read it update.
+A store action returns a `Result`; the UI turns a failure into a popup in one place
+(`reported` in `ui/dom.ts`).
 
 ## Installing on a phone
 

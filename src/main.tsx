@@ -1,16 +1,13 @@
-import { signal } from '@preact/signals';
 import { render } from 'preact';
-import type { Attempt, Outcome } from './core/types';
-import { clearData, loadChanges, loadData, saveData, type LoadResult } from './data/storage';
+import { browserStorage } from './data/storage';
 import { requestPersistentStorage, setupUpdates } from './pwa';
-import { createStore } from './store';
+import { createStore, storageFailure, type Store } from './store';
 import { App, type Views } from './ui/App';
 import { createAttemptForm } from './ui/attemptForm';
 import { AttemptSheet } from './ui/AttemptSheet';
+import { reported } from './ui/dom';
 import { createHistoryView } from './ui/HistoryView';
 import { createMenuSheet } from './ui/MenuSheet';
-import { alertStorageProblem } from './ui/dom';
-import { showProblemScreen } from './ui/ProblemScreen';
 
 // iPhone (Safari/WebKit) applies :active styles, the tap feedback on chips and buttons, only
 // when the page listens for touches; Android Chrome always does.
@@ -20,28 +17,18 @@ document.addEventListener('touchstart', () => {}, { passive: true });
 const updates = setupUpdates();
 requestPersistentStorage();
 
-const views = signal<Views | null>(null);
-
-function startApp(data: { attempts: Attempt[]; outcomes: Outcome[] }) {
-  const store = createStore(data, (state) => saveData(state.attempts, state.outcomes), loadChanges);
+function createViews(store: Store): Views {
   // Show what another window of the app (the installed app, a browser tab) saved: when it saves
   // while this one is open, and when this one comes back to the front (a window in the
-  // background may not hear of saves). Saved data this window can't read is left alone here;
-  // a change made in this window then says so (see loadChanges).
-  const refresh = () => {
-    try {
-      store.refresh();
-    } catch {
-      // see above
-    }
-  };
-  window.addEventListener('storage', refresh);
+  // background may not hear of saves). Data this window can't read shows the problem screen.
+  window.addEventListener('storage', () => store.refresh());
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') refresh();
+    if (document.visibilityState === 'visible') store.refresh();
   });
   const form = createAttemptForm(store);
   const menu = createMenuSheet(store, updates);
-  views.value = {
+  return {
+    store,
     HistoryView: createHistoryView(store, form.openEdit),
     MenuSheet: menu.MenuSheet,
     AttemptSheet: () => <AttemptSheet form={form} store={store} />,
@@ -50,27 +37,13 @@ function startApp(data: { attempts: Attempt[]; outcomes: Outcome[] }) {
   };
 }
 
-let loaded: LoadResult | null = null;
+let views: Views | null = null;
 try {
-  loaded = loadData();
+  views = createViews(createStore(browserStorage));
 } catch (err) {
   // The storage can't be read at all. The app doesn't start, so it can't overwrite saved data
   // that is merely unreadable for now; after allowing storage, a reload starts it.
-  alertStorageProblem("Can't read the saved data, so the app can't start", err);
-}
-if (loaded?.ok) {
-  startApp(loaded);
-} else if (loaded) {
-  showProblemScreen({
-    problems: loaded.problems,
-    raw: loaded.raw,
-    newer: loaded.newer,
-    updates,
-    onStartFresh: () => {
-      clearData(); // if this throws, the problem screen stays (see ProblemScreen)
-      startApp({ attempts: [], outcomes: [] });
-    },
-  });
+  reported(storageFailure(err), "Can't read the saved data, so the app can't start");
 }
 
-render(<App views={views} />, document.getElementById('app')!);
+render(<App views={views} updates={updates} />, document.getElementById('app')!);

@@ -213,3 +213,24 @@ already run it. So a two-tap mistake in the gym would have wiped a valid log.
   **Download saved data**; Start fresh is not offered.
 - **Rejected:** keeping Start fresh for newer data as a last resort (being stuck offline on an
   old version is better than deleting valid data; the other window still works).
+
+## 2026-11-27 · One store for the saved data
+
+Also from the audit: keeping windows in step was split between `storage.ts` (a module-level
+"last seen" text), `store.ts` and `main.tsx`; failures were exceptions caught in three places
+in three ways; unreadable data had two paths (the problem screen at start, a "Reload the app"
+popup mid-session); and editing an attempt another window had deleted closed the sheet as if
+saved while the edit was lost.
+
+- The **store owns the saved data**: it loads and checks it, keeps what it last saw, and has a
+  `status` (`ready` or `problem`). The app shows the problem screen whenever the status is
+  `problem`, so a window on an old version gets **Update app** mid-session too.
+- **Changes return a `Result`** (`ok`, or `gone` / `storage` / `unreadable` with a message)
+  instead of throwing; the UI reports them in one helper. `storage.ts` is only where the text
+  lives (a small interface, so the store tests run two "windows" on one in-memory storage).
+- **Edit of a deleted attempt** is refused (`gone`) with a popup, and the sheet closes (there is
+  nothing to save it to); deleting an already deleted attempt is fine.
+- `Updates.status` became a signal, read by the menu and the problem screen.
+
+**Rejected:** keeping the edit sheet open after `gone` (it can't save anywhere) or offering to
+save it as a new attempt (rare; not worth the UI).

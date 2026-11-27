@@ -607,9 +607,39 @@ describe('editing and deleting', () => {
     $('newAttemptBtn').click();
     clickChip('outcomeChips', 'flash');
     expect(localStorage.getItem(STORAGE_KEY)).toBe(newer);
+    // no popup: the problem screen replaces the app and offers the update
+    expect(alertMock).not.toHaveBeenCalled();
+    expect($('problemScreen').hidden).toBe(false);
+    expect($('updateAppBtn')).not.toBeNull();
+    expect($('attemptSheet')).toBeNull();
+  });
+
+  it('shows the problem screen as soon as another window saves data this one cannot read', async () => {
+    await start([attempt()]);
+    const newer = JSON.stringify({ version: 'clog 9.0.0', outcomes: [], attempts: [] });
+    localStorage.setItem(STORAGE_KEY, newer);
+    window.dispatchEvent(new StorageEvent('storage'));
+    await Promise.resolve();
+    expect($('problemScreen').hidden).toBe(false);
+    expect($('updateAppBtn')).not.toBeNull();
+    expect($('historyList')).toBeNull();
+  });
+
+  it('says so when the edited attempt was deleted in another window, and saves nothing', async () => {
+    await start(data());
+    edit('a2');
+    const remaining = JSON.stringify({
+      version: 'clog 0.1.0',
+      outcomes: OUTCOMES,
+      attempts: [attempt()],
+    });
+    localStorage.setItem(STORAGE_KEY, remaining);
+    type('field-grade', 'v9');
+    clickChip('outcomeChips', 'flash');
     expect(alertMock).toHaveBeenCalledWith(
-      "Couldn't save the attempt: another window of the app saved data this one can't read. " +
-        'Reload the app.\n\nversion "clog 9.0.0" is newer than this app (clog 0.1.0); update the app',
+      "Couldn't save the attempt: it was deleted in another window.",
     );
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(remaining);
+    expect($('attemptSheet').classList.contains('active')).toBe(false);
   });
 });

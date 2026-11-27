@@ -18,9 +18,14 @@ import {
 } from './test-app';
 
 const NEWER = JSON.stringify({ version: 'clog 9.0.0', outcomes: [], attempts: [] });
-const NEWER_PROBLEM =
-  "another window of the app saved data this one can't read. Reload the app.\n\n" +
-  'version "clog 9.0.0" is newer than this app (clog 0.1.0); update the app';
+/** The problem screen for data saved by a newer version replaces the app; no popup. */
+function expectNewerProblemScreen() {
+  expect(alertMock).not.toHaveBeenCalled();
+  expect($('problemScreen').hidden).toBe(false);
+  expect($('updateAppBtn')).not.toBeNull();
+  expect($('menuSheet')).toBeNull();
+  expect(localStorage.getItem(STORAGE_KEY)).toBe(NEWER);
+}
 
 useAppTestSetup();
 
@@ -130,7 +135,7 @@ describe('backup menu', () => {
       localStorage.setItem(STORAGE_KEY, NEWER);
       $('openMenuBtn').click();
       $('exportJsonBtn').click();
-      expect(alertMock).toHaveBeenCalledWith(`Couldn't export: ${NEWER_PROBLEM}`);
+      expectNewerProblemScreen();
       expect(blob).toBeUndefined();
     });
   });
@@ -207,10 +212,9 @@ describe('backup menu', () => {
       await start([attempt()]);
       localStorage.setItem(STORAGE_KEY, NEWER);
       importFile(JSON.stringify(backup));
-      await vi.waitFor(() => expect(alertMock).toHaveBeenCalled());
-      expect(alertMock).toHaveBeenCalledWith(`Couldn't import the backup: ${NEWER_PROBLEM}`);
+      await vi.waitFor(() => expect($('problemScreen').hidden).toBe(false));
       expect(confirmMock).not.toHaveBeenCalled();
-      expect(localStorage.getItem(STORAGE_KEY)).toBe(NEWER);
+      expectNewerProblemScreen();
     });
 
     it("replaces nothing when another window saves data this one can't read during the question", async () => {
@@ -220,9 +224,8 @@ describe('backup menu', () => {
         return true;
       });
       importFile(JSON.stringify(backup));
-      await vi.waitFor(() => expect(alertMock).toHaveBeenCalled());
-      expect(alertMock).toHaveBeenCalledWith(`Couldn't import the backup: ${NEWER_PROBLEM}`);
-      expect(localStorage.getItem(STORAGE_KEY)).toBe(NEWER);
+      await vi.waitFor(() => expect($('problemScreen').hidden).toBe(false));
+      expectNewerProblemScreen();
     });
 
     it('refuses files with problems, listing them, and keeps everything', async () => {

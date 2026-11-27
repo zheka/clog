@@ -1,17 +1,20 @@
-import { OtherWindowError } from '../data/storage';
+import type { Result } from '../store';
 
 /**
- * A popup for when the browser's storage fails (full, or blocked for this site): something the
- * app can't fix itself. `what` says what didn't happen, e.g. "Couldn't save the attempt".
+ * Says in a popup why a change to the saved data didn't happen, and returns whether it did.
+ * `what` says what didn't happen, e.g. "Couldn't save the attempt". Unreadable saved data needs
+ * no popup: the problem screen replaces the app and says why.
  */
-export function alertStorageProblem(what: string, err: unknown): void {
-  // A DOMException (e.g. QuotaExceededError) has a message but isn't always an Error.
-  const reason = (err as { message?: unknown } | null)?.message ?? String(err);
-  const hint =
-    err instanceof OtherWindowError
-      ? ''
-      : "\n\nThe browser's storage may be full, or blocked for this site.";
-  alert(`${what}: ${reason}${hint}`);
+export function reported(result: Result, what: string): boolean {
+  if (result.ok) return true;
+  if (result.reason === 'storage') {
+    alert(
+      `${what}: ${result.message}\n\nThe browser's storage may be full, or blocked for this site.`,
+    );
+  } else if (result.reason === 'gone') {
+    alert(`${what}: ${result.message}.`);
+  }
+  return false;
 }
 
 /** Triggers a browser download of a text file. */

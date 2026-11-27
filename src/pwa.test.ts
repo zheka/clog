@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { effect } from '@preact/signals';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const registerSW = vi.fn();
@@ -23,7 +24,7 @@ async function setup(reg: FakeRegistration, reload = vi.fn()) {
   const { setupUpdates } = await import('./pwa');
   const updates = setupUpdates(reload);
   const seen: string[] = [];
-  updates.subscribe((s) => seen.push(s));
+  effect(() => void seen.push(updates.status.value));
   await vi.waitFor(() => expect(registerSW).toHaveBeenCalled());
   return { updates, updateSW, seen, options: registerSW.mock.calls[0][0] };
 }
@@ -37,19 +38,19 @@ describe('updates', () => {
   it('is unavailable outside production builds', async () => {
     vi.resetModules();
     const { setupUpdates } = await import('./pwa');
-    expect(setupUpdates().status()).toBe('unavailable');
+    expect(setupUpdates().status.value).toBe('unavailable');
     expect(registerSW).not.toHaveBeenCalled();
   });
 
   it('checks for a new version and reports when it is ready', async () => {
     const reg: FakeRegistration = { update: vi.fn(async () => {}), waiting: null };
     const { updates, seen } = await setup(reg);
-    expect(updates.status()).toBe('up-to-date');
+    expect(updates.status.value).toBe('up-to-date');
     await updates.check();
-    expect(seen).toEqual(['checking', 'up-to-date']);
+    expect(seen).toEqual(['up-to-date', 'checking', 'up-to-date']);
     reg.waiting = {};
     await updates.check();
-    expect(updates.status()).toBe('ready');
+    expect(updates.status.value).toBe('ready');
   });
 
   it('becomes ready when a new version arrives in the background, and applies it on request', async () => {
@@ -57,7 +58,7 @@ describe('updates', () => {
     updates.apply();
     expect(updateSW).not.toHaveBeenCalled(); // nothing to apply yet
     options.onNeedRefresh();
-    expect(updates.status()).toBe('ready');
+    expect(updates.status.value).toBe('ready');
     updates.apply();
     expect(updateSW).toHaveBeenCalledWith(true);
   });
@@ -86,7 +87,7 @@ describe('updates', () => {
       reload,
     );
     await updates.update();
-    expect(updates.status()).toBe('offline');
+    expect(updates.status.value).toBe('offline');
     expect(reload).not.toHaveBeenCalled();
   });
 
@@ -110,6 +111,6 @@ describe('updates', () => {
   it('reports a failed check as offline', async () => {
     const { updates } = await setup({ update: vi.fn(async () => Promise.reject(new Error('x'))) });
     await updates.check();
-    expect(updates.status()).toBe('offline');
+    expect(updates.status.value).toBe('offline');
   });
 });

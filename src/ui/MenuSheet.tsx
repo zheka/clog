@@ -1,10 +1,10 @@
-import { signal } from '@preact/signals';
+import { effect, signal } from '@preact/signals';
 import { useRef } from 'preact/hooks';
 import { backupFileName, createBackup, parseBackup } from '../data/backup';
 import { savedSize, SIZE_WARNING_CHARS } from '../data/storage';
 import type { UpdateStatus, Updates } from '../pwa';
 import type { Store } from '../store';
-import { alertStorageProblem, downloadFile } from './dom';
+import { downloadFile, reported } from './dom';
 import { Icon } from './Icon';
 
 const UPDATE_TEXT: Record<UpdateStatus, string> = {
@@ -21,27 +21,18 @@ const UPDATE_TEXT: Record<UpdateStatus, string> = {
  */
 export function createMenuSheet(store: Store, updates: Updates) {
   const open = signal(false);
-  const updateStatus = signal(updates.status());
-  updates.subscribe((status) => (updateStatus.value = status));
+  // The problem screen replaces the app: the menu must not come back after starting fresh.
+  effect(() => {
+    if (store.status.value.kind !== 'ready') open.value = false;
+  });
 
   function MenuSheet() {
     const fileInput = useRef<HTMLInputElement>(null);
     const close = () => (open.value = false);
 
-    /** Takes in what other windows saved; false (after a popup) if that can't be done. */
-    function refreshed(what: string): boolean {
-      try {
-        store.refresh();
-        return true;
-      } catch (err) {
-        alertStorageProblem(what, err);
-        return false;
-      }
-    }
-
     function exportBackup() {
       // Export what is saved now, including what another window saved since.
-      if (!refreshed("Couldn't export")) return;
+      if (!reported(store.refresh(), "Couldn't export")) return;
       const { attempts, outcomes } = store.state.peek();
       if (attempts.length === 0) {
         alert('No attempts to export.');
@@ -61,7 +52,7 @@ export function createMenuSheet(store: Store, updates: Updates) {
         return;
       }
       // Count (and later replace) what is saved now, including what another window saved since.
-      if (!refreshed("Couldn't import the backup")) return;
+      if (!reported(store.refresh(), "Couldn't import the backup")) return;
       const existing = store.state.peek().attempts.length;
       if (
         existing > 0 &&
@@ -71,12 +62,7 @@ export function createMenuSheet(store: Store, updates: Updates) {
       ) {
         return;
       }
-      try {
-        store.replaceAll(backup);
-      } catch (err) {
-        alertStorageProblem("Couldn't import the backup", err);
-        return;
-      }
+      if (!reported(store.replaceAll(backup), "Couldn't import the backup")) return;
       close();
       alert(`Successfully imported ${backup.attempts.length} attempts.`);
     }
@@ -128,10 +114,10 @@ export function createMenuSheet(store: Store, updates: Updates) {
             <MenuAction
               id="appUpdateBtn"
               title="App Version"
-              sub={`${__APP_VERSION__} · ${UPDATE_TEXT[updateStatus.value]}`}
+              sub={`${__APP_VERSION__} · ${UPDATE_TEXT[updates.status.value]}`}
               subId="appUpdateStatus"
               icon="↻"
-              onClick={() => (updates.status() === 'ready' ? updates.apply() : updates.check())}
+              onClick={() => (updates.status.value === 'ready' ? updates.apply() : updates.check())}
             />
           </div>
           {open.value && <SavedSize />}

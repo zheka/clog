@@ -1,3 +1,5 @@
+import { signal, type ReadonlySignal } from '@preact/signals';
+
 /**
  * Offline support and updates for the installed app (production builds only).
  * A new version is downloaded in the background and waits; it takes over on the next launch,
@@ -12,9 +14,7 @@ export type UpdateStatus =
   | 'offline';
 
 export interface Updates {
-  status(): UpdateStatus;
-  /** Calls `listener` whenever the status changes. */
-  subscribe(listener: (status: UpdateStatus) => void): void;
+  readonly status: ReadonlySignal<UpdateStatus>;
   /** Looks for a new version now. */
   check(): Promise<void>;
   /** Switches to the waiting new version (reloads the page). */
@@ -29,14 +29,10 @@ export interface Updates {
 }
 
 export function setupUpdates(reload = () => location.reload()): Updates {
-  let status: UpdateStatus = 'unavailable';
+  const status = signal<UpdateStatus>('unavailable');
   let registration: ServiceWorkerRegistration | undefined;
   let updateSW: ((reload?: boolean) => Promise<void>) | undefined;
-  const listeners = new Set<(status: UpdateStatus) => void>();
-  const set = (next: UpdateStatus) => {
-    status = next;
-    listeners.forEach((listener) => listener(status));
-  };
+  const set = (next: UpdateStatus) => (status.value = next);
 
   if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     set('up-to-date');
@@ -51,29 +47,28 @@ export function setupUpdates(reload = () => location.reload()): Updates {
   }
 
   async function check() {
-    if (!registration || status === 'ready') return;
+    if (!registration || status.value === 'ready') return;
     set('checking');
     try {
       await registration.update();
-      if (status === 'checking') set(registration.waiting ? 'ready' : 'up-to-date');
+      if (status.value === 'checking') set(registration.waiting ? 'ready' : 'up-to-date');
     } catch {
       set('offline');
     }
   }
 
   function apply() {
-    if (status === 'ready') updateSW?.(true);
+    if (status.value === 'ready') updateSW?.(true);
   }
 
   return {
-    status: () => status,
-    subscribe: (listener) => listeners.add(listener),
+    status,
     check,
     apply,
     async update() {
-      if (status !== 'ready' && status !== 'unavailable') await check();
-      if (status === 'ready') apply();
-      else if (status !== 'offline') reload();
+      if (status.value !== 'ready' && status.value !== 'unavailable') await check();
+      if (status.value === 'ready') apply();
+      else if (status.value !== 'offline') reload();
     },
   };
 }

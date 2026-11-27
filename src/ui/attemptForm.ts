@@ -1,9 +1,9 @@
-import { batch, computed, signal } from '@preact/signals';
+import { batch, computed, effect, signal } from '@preact/signals';
 import { config, findActivity } from '../config';
 import { cleanText } from '../core/text';
 import type { Attempt, Category } from '../core/types';
-import type { Store } from '../store';
-import { alertStorageProblem } from './dom';
+import type { Result, Store } from '../store';
+import { reported } from './dom';
 
 /** Within this time since the last attempt, a new attempt starts with the context collapsed. */
 const SAME_SESSION_MS = config.sameSessionHours * 60 * 60 * 1000;
@@ -70,18 +70,20 @@ export function createAttemptForm(store: Store) {
   }
 
   /**
-   * Runs a change to the saved data. If saving fails (the store then changes nothing), says so
-   * in a popup and returns false: the sheet stays open with what was entered.
+   * After a change to the saved data: closes the sheet if it worked. If it didn't, says why in a
+   * popup and keeps the sheet open with what was entered (storage failed), or closes it when
+   * there is nothing left to save to (the attempt was deleted in another window; the saved data
+   * became unreadable, and the problem screen shows).
    */
-  function saved(change: () => void, what: string): boolean {
-    try {
-      change();
-      return true;
-    } catch (err) {
-      alertStorageProblem(what, err);
-      return false;
-    }
+  function closeAfter(result: Result, what: string) {
+    reported(result, what);
+    if (result.ok || result.reason !== 'storage') close();
   }
+
+  // The problem screen replaces the app: an open sheet must not come back after starting fresh.
+  effect(() => {
+    if (store.status.value.kind !== 'ready') close();
+  });
 
   // --- actions -----------------------------------------------------------------
 
@@ -155,22 +157,24 @@ export function createAttemptForm(store: Store) {
       fields,
     };
     const id = editingId.value;
-    const change = () => (id ? store.updateAttempt(id, input) : store.addAttempt(input));
-    if (saved(change, "Couldn't save the attempt")) close();
+    closeAfter(
+      id ? store.updateAttempt(id, input) : store.addAttempt(input),
+      "Couldn't save the attempt",
+    );
   }
 
   /** Creates a new outcome in `category` and logs the attempt with it. */
   function addOutcomeAndLog(name: string, category: Category) {
     if (blocked.value) return;
-    if (saved(() => store.addOutcome({ name, category }), "Couldn't save the attempt")) {
-      logAttempt(name);
-    }
+    const added = store.addOutcome({ name, category });
+    if (added.ok) logAttempt(name);
+    else closeAfter(added, "Couldn't save the attempt");
   }
 
   function deleteAttempt() {
     const id = editingId.value;
     if (!id) return;
-    if (saved(() => store.deleteAttempt(id), "Couldn't delete the attempt")) close();
+    closeAfter(store.deleteAttempt(id), "Couldn't delete the attempt");
   }
 
   return {

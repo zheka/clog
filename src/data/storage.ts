@@ -6,17 +6,26 @@ const STORAGE_KEY = 'clog';
 /** Saved data past this size (in characters) gets a warning in the menu. */
 export const SIZE_WARNING_CHARS = 1_000_000;
 
-/**
- * The saved text as this window last read or wrote it. The app can be open in more than one
- * window at once (the installed app and a browser tab, say): when the saved text differs from
- * this, another window saved since, and this window's data is out of date.
- */
-let lastSeen: string | null = null;
+/** Where the saved text lives. Each call may throw (storage blocked, or full on write). */
+export interface SavedText {
+  read(): string | null;
+  write(raw: string): void;
+  remove(): void;
+}
 
-/** Another window of the app saved data this one can't use: reloading the app fixes it. */
-export class OtherWindowError extends Error {}
+/** The browser's `localStorage`, shared by every window of the app. */
+export const browserStorage: SavedText = {
+  read: () => localStorage.getItem(STORAGE_KEY),
+  write: (raw) => localStorage.setItem(STORAGE_KEY, raw),
+  remove: () => localStorage.removeItem(STORAGE_KEY),
+};
 
-export type LoadResult =
+/** Size of the saved data, in characters (what `localStorage` counts). */
+export function savedSize(): number {
+  return localStorage.getItem(STORAGE_KEY)?.length ?? 0;
+}
+
+export type ParseResult =
   | { ok: true; attempts: Attempt[]; outcomes: Outcome[] }
   /**
    * The saved data can't be used: `raw` is the saved text, unchanged. `newer`: a newer version
@@ -25,35 +34,10 @@ export type LoadResult =
   | { ok: false; problems: string[]; raw: string; newer: boolean };
 
 /**
- * Reads saved data; starts empty when there is none. The data is checked like an import
- * (version, and consistency with the config); if it fails, nothing is loaded or changed.
- * (Future schema changes will migrate the data here, silently.)
+ * Reads saved text; nothing saved is empty data. The data is checked like an import (version,
+ * and consistency with the config). (Future schema changes will migrate the data here, silently.)
  */
-export function loadData(): LoadResult {
-  const raw = localStorage.getItem(STORAGE_KEY);
-  lastSeen = raw;
-  return parse(raw);
-}
-
-/**
- * What another window of the app saved since this one last read or wrote the data, or null if
- * nothing changed. Throws when that data can't be used here (e.g. a newer version of the app
- * saved it): saving over it would lose it.
- */
-export function loadChanges(): { attempts: Attempt[]; outcomes: Outcome[] } | null {
-  const raw = localStorage.getItem(STORAGE_KEY);
-  if (raw === lastSeen) return null;
-  const result = parse(raw);
-  if (!result.ok) {
-    throw new OtherWindowError(
-      `another window of the app saved data this one can't read. Reload the app.\n\n${result.problems[0]}`,
-    );
-  }
-  lastSeen = raw;
-  return { attempts: result.attempts, outcomes: result.outcomes };
-}
-
-function parse(raw: string | null): LoadResult {
+export function parseSaved(raw: string | null): ParseResult {
   if (!raw) return { ok: true, attempts: [], outcomes: [] };
   let data: unknown;
   try {
@@ -68,29 +52,13 @@ function parse(raw: string | null): LoadResult {
   }
   const problems = validateBackup(data);
   if (problems.length > 0) {
-    const newer =
-      typeof data === 'object' &&
-      data !== null &&
-      isNewerVersion((data as { version?: unknown }).version);
-    return { ok: false, problems, raw, newer };
+    const version = (data as { version?: unknown } | null)?.version;
+    return { ok: false, problems, raw, newer: isNewerVersion(version) };
   }
   const { attempts, outcomes } = data as { attempts: Attempt[]; outcomes: Outcome[] };
   return { ok: true, attempts, outcomes };
 }
 
-export function saveData(attempts: Attempt[], outcomes: Outcome[]): void {
-  const raw = JSON.stringify({ version: VERSION_TAG, outcomes, attempts });
-  localStorage.setItem(STORAGE_KEY, raw);
-  lastSeen = raw;
-}
-
-/** Deletes the saved data (start fresh). */
-export function clearData(): void {
-  localStorage.removeItem(STORAGE_KEY);
-  lastSeen = null;
-}
-
-/** Size of the saved data, in characters (what `localStorage` counts). */
-export function savedSize(): number {
-  return localStorage.getItem(STORAGE_KEY)?.length ?? 0;
+export function serialize(attempts: Attempt[], outcomes: Outcome[]): string {
+  return JSON.stringify({ version: VERSION_TAG, outcomes, attempts });
 }
