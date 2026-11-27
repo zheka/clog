@@ -28,7 +28,6 @@ export function showProblemScreen(problem: Problem) {
 /** Under the Update button: what the last tap did, when it didn't update. */
 const UPDATE_HINT: Partial<Record<UpdateStatus, string>> = {
   checking: 'Checking for an update…',
-  'up-to-date': 'No update found yet. Try again in a minute.',
   offline: "Couldn't check for an update (offline?). Tap to retry.",
 };
 

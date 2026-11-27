@@ -11,7 +11,7 @@ interface FakeRegistration {
 }
 
 /** Loads pwa.ts as in a production build, with `reg` as the service worker registration. */
-async function setup(reg: FakeRegistration) {
+async function setup(reg: FakeRegistration, reload = vi.fn()) {
   vi.stubEnv('PROD', true);
   Object.defineProperty(navigator, 'serviceWorker', { value: {}, configurable: true });
   const updateSW = vi.fn();
@@ -21,7 +21,7 @@ async function setup(reg: FakeRegistration) {
   });
   vi.resetModules();
   const { setupUpdates } = await import('./pwa');
-  const updates = setupUpdates();
+  const updates = setupUpdates(reload);
   const seen: string[] = [];
   updates.subscribe((s) => seen.push(s));
   await vi.waitFor(() => expect(registerSW).toHaveBeenCalled());
@@ -63,15 +63,39 @@ describe('updates', () => {
   });
 
   it('updates on request: checks first, then switches to the new version if one came', async () => {
-    const reg: FakeRegistration = { update: vi.fn(async () => {}), waiting: null };
+    const reg: FakeRegistration = { update: vi.fn(async () => {}), waiting: {} };
     const { updates, updateSW } = await setup(reg);
     await updates.update();
     expect(reg.update).toHaveBeenCalledTimes(1);
-    expect(updateSW).not.toHaveBeenCalled(); // nothing new yet
-    expect(updates.status()).toBe('up-to-date');
-    reg.waiting = {};
-    await updates.update();
     expect(updateSW).toHaveBeenCalledWith(true);
+  });
+
+  it('reloads when nothing is waiting: another window may have installed the new version', async () => {
+    const reg: FakeRegistration = { update: vi.fn(async () => {}), waiting: null };
+    const reload = vi.fn();
+    const { updates, updateSW } = await setup(reg, reload);
+    await updates.update();
+    expect(updateSW).not.toHaveBeenCalled();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays put when offline', async () => {
+    const reload = vi.fn();
+    const { updates } = await setup(
+      { update: vi.fn(async () => Promise.reject(new Error('x'))) },
+      reload,
+    );
+    await updates.update();
+    expect(updates.status()).toBe('offline');
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('just reloads without a service worker', async () => {
+    vi.resetModules();
+    const { setupUpdates } = await import('./pwa');
+    const reload = vi.fn();
+    await setupUpdates(reload).update();
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it('updates a waiting version right away, without checking', async () => {

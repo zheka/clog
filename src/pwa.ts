@@ -20,13 +20,15 @@ export interface Updates {
   /** Switches to the waiting new version (reloads the page). */
   apply(): void;
   /**
-   * Gets the newest version now: checks if none is waiting yet, then switches to it. Without a
-   * service worker (a plain browser tab), reloads the page, which loads the newest version.
+   * Gets the newest version now: switches to a waiting one; otherwise checks, and reloads the
+   * page, which loads the newest version (another window may already have installed it, so
+   * nothing is waiting here). Offline, it stays (status `offline`). Without a service worker
+   * (dev, tests), just reloads.
    */
   update(): Promise<void>;
 }
 
-export function setupUpdates(): Updates {
+export function setupUpdates(reload = () => location.reload()): Updates {
   let status: UpdateStatus = 'unavailable';
   let registration: ServiceWorkerRegistration | undefined;
   let updateSW: ((reload?: boolean) => Promise<void>) | undefined;
@@ -69,12 +71,9 @@ export function setupUpdates(): Updates {
     check,
     apply,
     async update() {
-      if (status === 'unavailable') {
-        location.reload();
-        return;
-      }
-      await check();
-      apply();
+      if (status !== 'ready' && status !== 'unavailable') await check();
+      if (status === 'ready') apply();
+      else if (status !== 'offline') reload();
     },
   };
 }

@@ -235,8 +235,8 @@ mistake: fix and deploy) or reset and keep logging.
 
 When a **newer version of the app** saved the data (e.g. a browser tab already runs a new
 version while the installed app still runs the old one), the data is fine and the fix is to
-update: the problem screen says so and offers **Update app** (checks for the new version and
-switches to it; a plain browser tab reloads) and **Download saved data**, but **no Start fresh**.
+update: the problem screen says so and offers **Update app** (switches to a waiting new version,
+or checks and reloads; offline it says so) and **Download saved data**, but **no Start fresh**.
 
 ## Attempt form
 
