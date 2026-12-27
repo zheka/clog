@@ -234,3 +234,76 @@ saved while the edit was lost.
 
 **Rejected:** keeping the edit sheet open after `gone` (it can't save anywhere) or offering to
 save it as a new attempt (rare; not worth the UI).
+
+
+## 2026-12-27 · Schema `0.2.0`: sessions with nested attempts, fixed outcomes, "what was hard"
+
+Reviewing two months of real data (312 attempts, 17 sessions) showed that logging 19 custom
+failure-reason outcomes did not give actionable focus or periodization signal: outcomes drifted
+between physical limiters (`crimp`, `power`, `body tension`) and fall mechanics (`swung off`,
+`missed move`), gym grades didn't compare across locations, mixing `boulder`/`route`/`kilter`
+within one gym visit was split into separate sessions, and sessions had no readiness or RPE
+context.
+
+- **Explicit `Session` records with nested `attempts`:** a session holds `id`, `startedAt`,
+  `location`, optional `before` (`-1` weak / `0` ok / `1` strong), optional `after` (`-1` easy /
+  `0` normal / `1` hard), and `attempts[]`. Storing `-1 / 0 / 1` numbers decouples UI wording
+  from the schema and keeps ratings directly numeric for analysis. Nesting eliminates dangling
+  `sessionId`s, drops repeated `location` and `sessionId` fields from attempts, and keeps
+  backups self-contained for humans and AI.
+- **No `endedAt` or `active` flag:** the active session is derived from `startedAt` / latest
+  attempt time (`sameSessionHours`) and whether `after` is set. Duration is computed from
+  attempts rather than when `after` was tapped.
+- **Fixed outcomes in `config.ts`:** `onsight` (routes), `flash`, `send`, `fail`, `working`.
+- **Optional multi-select `"what was hard"` (`hard?: string[]`) on attempts:** recorded
+  regardless of outcome (sent or failed), normalised lowercase names. No top-level `hardTags`
+  registry: chip suggestions derive directly from existing attempts by recency, so typos or
+  deleted attempts never leave ghost tags behind.
+- **No stored session classes or text notes yet:** periodization stats and future objective
+  session classification (`deloading` / `capacity` / `strength` / `power` / `projecting`) are
+  computed on the fly rather than stored; free-text session notes are postponed (can be added as
+  an optional `0.2.1` field if a concrete need appears).
+- **One-time conversion script (`0.1.x` → `0.2.0`):** like the `1.2.0` → `0.1.0` switch, old
+  backups are converted once by a standalone script (`scripts/migrate-v1-to-v2.mjs`) so the app
+  stays strictly `0.2.0`. Consecutive same-day/same-location attempts group into sessions
+  (`before`/`after` omitted to keep historical data honest), `work` outcomes map to `working`,
+  and all `failure` outcomes move as-is to `outcome: "fail"` + `hard: [name]` (lossless; old
+  fall-mechanics tags naturally roll off the recency chip row).
+
+**Rejected:**
+
+- Top-level `hardTags` registry (no per-tag metadata to store; risks orphaned tags).
+- Flat `attempts[]` with `sessionId` foreign key (harder to inspect, larger JSON, extra orphan
+  handling; nested still merges cleanly by `id` for future Drive sync).
+- Storing `active` or `endedAt` on sessions (`startedAt` + `after` + `sameSessionHours` is
+  objective and sufficient).
+- Global median comparisons for session duration/intensity (skewed by whatever training block
+  preceded the current session).
+
+
+## 2026-12-27 · Two-screen UI (`Home` and `Session`)
+
+Since past sessions are rarely opened in detail and past attempts are rarely inspected while
+climbing, the single history list was replaced by two focused screens without a tab bar:
+
+- **Screen 1 · Home:** periodization graph (aligned Intensity `% hard` and Volume tracks over a
+  real calendar X-axis, `[4w][8w][all]`) at the top, flat newest-first recent sessions below
+  (no week grouping; each row shows `after` only so omitted `after` stands out naturally), and
+  `+` (`New session`) opening Screen 2 directly.
+- **Screen 2 · Session:** collapsible per-session details (`location`, `before`, `after`,
+  two-tap `Delete session`) at the top, live session stats/intensity breakdown in the middle
+  (tries, hard %, duration, stacked outcome bar, per-activity grade spread, hard tags), recent
+  attempts at the bottom (tapping a card opens the Attempt sheet), and `+` (`New attempt`).
+- **No separate New/Edit Session modal:** tapping `New session` opens Screen 2 immediately with
+  the Session details section expanded.
+- **Smart launch:** opens on Screen 2 when the latest session is active (`!after` and within
+  `sameSessionHours`), otherwise Screen 1.
+
+**Rejected:**
+
+- Tab bar (`Sessions | Stats`) and separate New/Edit Session modal sheet (unnecessary navigation
+  and sheet overhead).
+- Separate active-session banner on Home (the active session is already the top recent session;
+  highlighting sessions without `after` handles both in-progress and unfinished sessions).
+- Week grouping on the recent sessions list (the calendar X-axis on the graph already shows
+  weekly rhythm and rest gaps).
