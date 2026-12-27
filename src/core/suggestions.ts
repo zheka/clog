@@ -1,47 +1,25 @@
-import type { Attempt, Outcome } from './types';
+import { getField } from './attempt';
+import type { Attempt, Session } from './types';
 
-/** Where the form currently is: the selected activity and the typed location. */
+/** Where the attempt form currently is: the selected activity and the session's location. */
 export interface Scope {
   activity: string;
   location: string;
 }
 
-type Pool = (a: Attempt) => boolean;
+type AttemptEntry = { session: Session; attempt: Attempt };
+type Pool = (entry: AttemptEntry) => boolean;
 
-/** Distinct values (exact, case kept) of a field, pool by pool, most recent first in each. */
-function collect(attempts: Attempt[], field: string, pools: Pool[], excludeId: string | null) {
-  const values: string[] = [];
-  const seen = new Set<string>();
-  for (const inPool of pools) {
-    for (let i = attempts.length - 1; i >= 0; i--) {
-      const a = attempts[i];
-      if (excludeId && a.id === excludeId) continue;
-      const value = a[field];
-      if (!value || seen.has(value) || !inPool(a)) continue;
-      seen.add(value);
-      values.push(value);
+/** Flattens sessions (stored oldest first) into newest-first attempt entries. */
+function newestAttempts(sessions: readonly Session[]): AttemptEntry[] {
+  const entries: AttemptEntry[] = [];
+  for (let si = sessions.length - 1; si >= 0; si--) {
+    const session = sessions[si];
+    for (let ai = session.attempts.length - 1; ai >= 0; ai--) {
+      entries.push({ session, attempt: session.attempts[ai] });
     }
   }
-  return values;
-}
-
-/**
- * Candidate values for a text field, in priority order:
- * - `location`: same activity, then all activities;
- * - activity fields: same activity + location, then same activity, then all activities.
- */
-export function fieldCandidates(
-  attempts: Attempt[],
-  field: string,
-  scope: Scope,
-  excludeId: string | null = null,
-): string[] {
-  const sameActivity: Pool = (a) => a.activity === scope.activity;
-  const pools: Pool[] =
-    field === 'location'
-      ? [sameActivity, () => true]
-      : [(a) => sameActivity(a) && a.location === scope.location, sameActivity, () => true];
-  return collect(attempts, field, pools, excludeId);
+  return entries;
 }
 
 /**
@@ -63,44 +41,109 @@ export function rankByQuery(values: string[], query: string, backfill = true): s
   return backfill ? [...starts, ...contains, ...rest] : [...starts, ...contains];
 }
 
-export function suggestValues(
-  attempts: Attempt[],
+/** Distinct session locations, most recent session first (case kept). */
+export function locationCandidates(sessions: readonly Session[]): string[] {
+  const values: string[] = [];
+  const seen = new Set<string>();
+  for (let i = sessions.length - 1; i >= 0; i--) {
+    const loc = sessions[i].location;
+    if (!loc || seen.has(loc)) continue;
+    seen.add(loc);
+    values.push(loc);
+  }
+  return values;
+}
+
+export function suggestLocations(
+  sessions: readonly Session[],
+  query: string,
+  limit: number,
+): string[] {
+  return rankByQuery(locationCandidates(sessions), query, true).slice(0, limit);
+}
+
+/**
+ * Candidate values for an activity field (e.g. `grade`, `angle`), pool by pool, most recent
+ * first: same activity + location, then same activity, then all activities.
+ */
+export function fieldCandidates(
+  sessions: readonly Session[],
+  field: string,
+  scope: Scope,
+  excludeAttemptId: string | null = null,
+): string[] {
+  const entries = newestAttempts(sessions);
+  const sameActivity: Pool = ({ attempt }) => attempt.activity === scope.activity;
+  const pools: Pool[] = [
+    (e) => sameActivity(e) && e.session.location === scope.location,
+    sameActivity,
+    () => true,
+  ];
+  const values: string[] = [];
+  const seen = new Set<string>();
+  for (const inPool of pools) {
+    for (const entry of entries) {
+      if (excludeAttemptId && entry.attempt.id === excludeAttemptId) continue;
+      const value = getField(entry.attempt, field);
+      if (!value || seen.has(value) || !inPool(entry)) continue;
+      seen.add(value);
+      values.push(value);
+    }
+  }
+  return values;
+}
+
+export function suggestFieldValues(
+  sessions: readonly Session[],
   field: string,
   query: string,
   scope: Scope,
-  excludeId: string | null,
+  excludeAttemptId: string | null,
   limit: number,
 ): string[] {
-  return rankByQuery(fieldCandidates(attempts, field, scope, excludeId), query).slice(0, limit);
+  return rankByQuery(fieldCandidates(sessions, field, scope, excludeAttemptId), query, true).slice(
+    0,
+    limit,
+  );
 }
 
 /**
- * Outcome names for the chips, only from the outcome list: used with this activity (most
- * recent first), then used with any activity, then never used (in list order).
+ * Candidate "what was hard" tags derived from attempts by recency:
+ * Pool 1: used with this activity; Pool 2: used with any activity.
  */
-export function outcomeCandidates(
-  attempts: Attempt[],
-  outcomes: Outcome[],
-  activity: string,
-): string[] {
-  const defined = new Set(outcomes.map((o) => o.name));
-  const used = collect(attempts, 'outcome', [(a) => a.activity === activity, () => true], null);
-  const list = used.filter((name) => defined.has(name));
-  for (const o of outcomes) if (!list.includes(o.name)) list.push(o.name);
-  return list;
+export function hardTagCandidates(sessions: readonly Session[], activity: string): string[] {
+  const entries = newestAttempts(sessions);
+  const pools: Pool[] = [({ attempt }) => attempt.activity === activity, () => true];
+  const values: string[] = [];
+  const seen = new Set<string>();
+  for (const inPool of pools) {
+    for (const entry of entries) {
+      const tags = entry.attempt.hard;
+      if (!tags || !inPool(entry)) continue;
+      for (const tag of tags) {
+        if (!tag || seen.has(tag)) continue;
+        seen.add(tag);
+        values.push(tag);
+      }
+    }
+  }
+  return values;
 }
 
 /**
- * Outcome chips: with no text, the candidates in order; while typing, only the matching ones
- * (no backfill: the form offers new-outcome chips instead).
+ * Chips for "what was hard": selected tags always stay visible at the front of the row,
+ * followed by matching history candidates (no backfill while typing).
  */
-export function suggestOutcomes(
-  attempts: Attempt[],
-  outcomes: Outcome[],
+export function suggestHardTags(
+  sessions: readonly Session[],
   activity: string,
   query: string,
+  selected: readonly string[],
   limit: number,
 ): string[] {
-  const candidates = outcomeCandidates(attempts, outcomes, activity);
-  return rankByQuery(candidates, query, false).slice(0, limit);
+  const selectedSet = new Set(selected);
+  const candidates = hardTagCandidates(sessions, activity).filter((t) => !selectedSet.has(t));
+  const ranked = rankByQuery(candidates, query, false);
+  const remaining = Math.max(0, limit - selected.length);
+  return [...selected, ...ranked.slice(0, remaining)];
 }

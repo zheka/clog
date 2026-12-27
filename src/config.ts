@@ -1,29 +1,33 @@
 /**
- * App configuration: what the app offers, as opposed to what you enter in it (outcomes live in
- * the backup). Edit here, run `npm test` (src/config.test.ts checks the rules), push.
+ * App configuration: what the app offers (activities, activity fields, fixed outcomes, constants).
+ * Edit here, run `npm test` (src/config.test.ts checks the rules), push.
  *
- * Renaming or removing an activity or field that saved data uses needs a migration of the
- * data: see docs/design.md.
+ * Renaming or removing an activity, field, or outcome that saved data uses needs a migration of
+ * the data: see docs/design.md.
  */
-import { RESERVED_KEYS } from './core/types';
+import { CATEGORIES, RESERVED_KEYS, type Category, type Outcome } from './core/types';
 import { normalizeName } from './core/text';
 
-/** Properties of an activity field. None yet; display options come with the UX work. */
+/** Properties of an activity field. None yet; display options come when needed. */
 export type FieldConfig = Record<string, never>;
 
 export interface ActivityConfig {
-  /** Shown on the tab and in history headers; stored in each attempt's `activity`. */
+  /** Shown on tabs and badges; stored in each attempt's `activity`. */
   name: string;
   /** The activity's own fields, in form order (each defined in `fields`). */
   fields: string[];
+  /** Fixed outcomes offered for this activity, in button order (each defined in `outcomes`). */
+  outcomes: string[];
 }
 
 export interface AppConfig {
   /** Each activity field, defined once. Its name is the key in the attempt record. */
   fields: Record<string, FieldConfig>;
+  /** Fixed outcomes and their categories. */
+  outcomes: Outcome[];
   /** In tab order. */
   activities: ActivityConfig[];
-  /** A new attempt starts with the context (activity, location) collapsed this soon after the last one. */
+  /** Inactivity window (hours) after which an open session auto-closes. */
   sameSessionHours: number;
   /** Most chips in one chip row (the row is a single line that scrolls sideways). */
   maxChips: number;
@@ -34,10 +38,21 @@ export const config: AppConfig = {
     grade: {},
     angle: {},
   },
+  outcomes: [
+    { name: 'onsight', category: 'success' },
+    { name: 'flash', category: 'success' },
+    { name: 'send', category: 'success' },
+    { name: 'fail', category: 'failure' },
+    { name: 'working', category: 'work' },
+  ],
   activities: [
-    { name: 'boulder', fields: ['grade'] },
-    { name: 'route', fields: ['grade'] },
-    { name: 'kilter', fields: ['angle', 'grade'] },
+    { name: 'boulder', fields: ['grade'], outcomes: ['flash', 'send', 'fail', 'working'] },
+    {
+      name: 'route',
+      fields: ['grade'],
+      outcomes: ['onsight', 'flash', 'send', 'fail', 'working'],
+    },
+    { name: 'kilter', fields: ['angle', 'grade'], outcomes: ['flash', 'send', 'fail', 'working'] },
   ],
   sameSessionHours: 4,
   maxChips: 8,
@@ -45,6 +60,15 @@ export const config: AppConfig = {
 
 export function findActivity(name: string, cfg: AppConfig = config): ActivityConfig | undefined {
   return cfg.activities.find((a) => a.name === name);
+}
+
+export function findOutcome(name: string, cfg: AppConfig = config): Outcome | undefined {
+  return cfg.outcomes.find((o) => o.name === name);
+}
+
+/** Category of an outcome name; defaults to `'work'` as a safety net. */
+export function outcomeCategory(name: string, cfg: AppConfig = config): Category {
+  return findOutcome(name, cfg)?.category ?? 'work';
 }
 
 const FIELD_NAME = /^[a-z][a-z0-9]*$/;
@@ -58,6 +82,21 @@ export function validateConfig(cfg: AppConfig): string[] {
     }
     if (RESERVED_KEYS.includes(field)) problems.push(`field "${field}": name is reserved`);
   }
+
+  if (cfg.outcomes.length === 0) problems.push('no outcomes');
+  const outcomeNames = new Set<string>();
+  for (const outcome of cfg.outcomes) {
+    const label = `outcome "${outcome.name}"`;
+    if (!outcome.name || normalizeName(outcome.name) !== outcome.name) {
+      problems.push(`${label}: name must be normalised (lowercase, single spaces)`);
+    }
+    if (outcomeNames.has(outcome.name)) problems.push(`${label}: duplicate name`);
+    outcomeNames.add(outcome.name);
+    if (!CATEGORIES.includes(outcome.category)) {
+      problems.push(`${label}: category must be one of ${CATEGORIES.join(', ')}`);
+    }
+  }
+
   if (cfg.activities.length === 0) problems.push('no activities');
   const names = new Set<string>();
   for (const activity of cfg.activities) {
@@ -67,11 +106,19 @@ export function validateConfig(cfg: AppConfig): string[] {
     }
     if (names.has(activity.name)) problems.push(`${label}: duplicate name`);
     names.add(activity.name);
-    const seen = new Set<string>();
+    const seenFields = new Set<string>();
     for (const field of activity.fields) {
       if (!(field in cfg.fields)) problems.push(`${label}: field "${field}" is not defined`);
-      if (seen.has(field)) problems.push(`${label}: field "${field}" listed twice`);
-      seen.add(field);
+      if (seenFields.has(field)) problems.push(`${label}: field "${field}" listed twice`);
+      seenFields.add(field);
+    }
+    if (activity.outcomes.length === 0) problems.push(`${label}: no outcomes`);
+    const seenOutcomes = new Set<string>();
+    for (const outcome of activity.outcomes) {
+      if (!outcomeNames.has(outcome))
+        problems.push(`${label}: outcome "${outcome}" is not defined`);
+      if (seenOutcomes.has(outcome)) problems.push(`${label}: outcome "${outcome}" listed twice`);
+      seenOutcomes.add(outcome);
     }
   }
   if (!(cfg.sameSessionHours > 0)) problems.push('sameSessionHours must be positive');

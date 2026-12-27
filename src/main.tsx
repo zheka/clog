@@ -2,11 +2,10 @@ import { render } from 'preact';
 import { browserStorage } from './data/storage';
 import { requestPersistentStorage, setupUpdates } from './pwa';
 import { createStore, storageFailure, type Store } from './store';
-import { App, type Views } from './ui/App';
+import { App, createNavigation, type Views } from './ui/App';
 import { createAttemptForm } from './ui/attemptForm';
 import { AttemptSheet } from './ui/AttemptSheet';
 import { reported } from './ui/dom';
-import { createHistoryView } from './ui/HistoryView';
 import { createMenuSheet } from './ui/MenuSheet';
 
 // iPhone (Safari/WebKit) applies :active styles, the tap feedback on chips and buttons, only
@@ -25,15 +24,28 @@ function createViews(store: Store): Views {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') store.refresh();
   });
+
+  const nav = createNavigation(store);
   const form = createAttemptForm(store);
-  const menu = createMenuSheet(store, updates);
+  const menu = createMenuSheet(store, updates, nav.goHome);
+
   return {
     store,
-    HistoryView: createHistoryView(store, form.openEdit),
+    route: nav.route,
+    locationEmpty: nav.locationEmpty,
     MenuSheet: menu.MenuSheet,
-    AttemptSheet: () => <AttemptSheet form={form} store={store} />,
+    AttemptSheet: () => <AttemptSheet form={form} />,
     openMenu: menu.open,
-    openNewAttempt: form.openNew,
+    openNewSession: nav.openNewSession,
+    openSession: nav.openSession,
+    goHome: nav.goHome,
+    openNewAttempt: () => {
+      const current = nav.route.peek();
+      if (current.screen === 'session' && current.sessionId) {
+        form.openNew(current.sessionId);
+      }
+    },
+    openEditAttempt: form.openEdit,
   };
 }
 

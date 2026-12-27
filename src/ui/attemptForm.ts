@@ -1,12 +1,10 @@
 import { batch, computed, effect, signal } from '@preact/signals';
 import { config, findActivity } from '../config';
-import { cleanText } from '../core/text';
-import type { Attempt, Category } from '../core/types';
+import { getField } from '../core/attempt';
+import { cleanText, normalizeName } from '../core/text';
+import type { Attempt } from '../core/types';
 import type { Result, Store } from '../store';
 import { reported } from './dom';
-
-/** Within this time since the last attempt, a new attempt starts with the context collapsed. */
-const SAME_SESSION_MS = config.sameSessionHours * 60 * 60 * 1000;
 
 export type AttemptForm = ReturnType<typeof createAttemptForm>;
 
@@ -20,46 +18,91 @@ export function createAttemptForm(store: Store) {
   const isOpen = signal(false);
   /** Bumped on every open, so per-open things (the armed delete button) reset. */
   const openCount = signal(0);
+  const sessionId = signal<string | null>(null);
   const editingId = signal<string | null>(null);
   const activity = signal(config.activities[0].name);
-  /** `location` and the activity fields, as typed (cleaned only when saving). */
+  /** The selected activity's own fields, as typed (cleaned only when saving). */
   const values = signal<Record<string, string>>({});
   /** Fields the user typed in since they were set: only typed text filters the chips. */
   const typed = signal<Record<string, boolean>>({});
-  const contextOpen = signal(false);
-  const outcomeText = signal('');
+  /** Kind picker bar: starts collapsed to the most recent attempt's kind. */
+  const kindOpen = signal(false);
+  /** Selected normalised "what was hard" tags; always starts empty on a new attempt. */
+  const hardTags = signal<string[]>([]);
+  const hardText = signal('');
   /** Highlighted among the outcome chips: the previous attempt's, or the edited attempt's. */
   const currentOutcome = signal<string | null>(null);
 
-  const fieldNames = computed(() => findActivity(activity.value)?.fields ?? []);
-  /** Required fields (location and the activity's fields) that are still empty. */
-  const missing = computed(() =>
-    ['location', ...fieldNames.value].filter((f) => !cleanText(values.value[f] ?? '')),
-  );
+  const activityConfig = computed(() => findActivity(activity.value));
+  const fieldNames = computed(() => activityConfig.value?.fields ?? []);
+  const availableOutcomes = computed(() => activityConfig.value?.outcomes ?? []);
+  /** Required activity fields that are still empty. */
+  const missing = computed(() => fieldNames.value.filter((f) => !cleanText(values.value[f] ?? '')));
   /** Saving needs every field: until then the outcome chips are faded and inactive. */
   const blocked = computed(() => missing.value.length > 0);
+  const sessionLocation = computed(() => {
+    const sid = sessionId.value;
+    if (!sid) return '';
+    return store.state.value.sessions.find((s) => s.id === sid)?.location ?? '';
+  });
 
   // --- helpers -----------------------------------------------------------------
 
-  const attempts = () => store.state.value.attempts;
-  const lastAttempt = (ofActivity?: string): Attempt | null => {
-    const list = attempts();
-    for (let i = list.length - 1; i >= 0; i--) {
-      if (!ofActivity || list[i].activity === ofActivity) return list[i];
+  const sessions = () => store.state.value.sessions;
+
+  /**
+   * Finds the previous attempt for prefilling:
+   * - without `ofActivity`: last attempt in this session, else at this location, else overall;
+   * - with `ofActivity`: last attempt of that activity at this location (incl. this session),
+   *   else of that activity anywhere.
+   */
+  function findPreviousAttempt(targetSessionId: string, ofActivity?: string): Attempt | null {
+    const all = sessions();
+    const target = all.find((s) => s.id === targetSessionId);
+    const loc = target?.location ?? '';
+    const matches = (a: Attempt) => !ofActivity || a.activity === ofActivity;
+
+    if (target) {
+      for (let i = target.attempts.length - 1; i >= 0; i--) {
+        if (matches(target.attempts[i])) return target.attempts[i];
+      }
+    }
+    if (loc) {
+      for (let si = all.length - 1; si >= 0; si--) {
+        if (all[si].id === targetSessionId || all[si].location !== loc) continue;
+        const list = all[si].attempts;
+        for (let i = list.length - 1; i >= 0; i--) {
+          if (matches(list[i])) return list[i];
+        }
+      }
+    }
+    for (let si = all.length - 1; si >= 0; si--) {
+      if (all[si].id === targetSessionId) continue;
+      const list = all[si].attempts;
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (matches(list[i])) return list[i];
+      }
     }
     return null;
-  };
+  }
 
-  /** Location and the current activity's fields from an attempt (missing values stay empty). */
-  function fill(from: Partial<Attempt> | null) {
-    const next: Record<string, string> = { location: from?.location ?? '' };
-    for (const f of fieldNames.value) next[f] = from?.[f] ?? '';
+  /** Fills the current activity's fields from an attempt or existing values map. */
+  function fillFromAttempt(from: Attempt | null) {
+    const next: Record<string, string> = {};
+    for (const f of fieldNames.value) next[f] = from ? getField(from, f) : '';
+    values.value = next;
+    typed.value = {};
+  }
+
+  function fillFromValues(from: Record<string, string>) {
+    const next: Record<string, string> = {};
+    for (const f of fieldNames.value) next[f] = from[f] ?? '';
     values.value = next;
     typed.value = {};
   }
 
   function show() {
-    outcomeText.value = '';
+    hardText.value = '';
     openCount.value++;
     isOpen.value = true;
   }
@@ -72,8 +115,7 @@ export function createAttemptForm(store: Store) {
   /**
    * After a change to the saved data: closes the sheet if it worked. If it didn't, says why in a
    * popup and keeps the sheet open with what was entered (storage failed), or closes it when
-   * there is nothing left to save to (the attempt was deleted in another window; the saved data
-   * became unreadable, and the problem screen shows).
+   * there is nothing left to save to (deleted in another window; saved data became unreadable).
    */
   function closeAfter(result: Result, what: string) {
     reported(result, what);
@@ -87,49 +129,50 @@ export function createAttemptForm(store: Store) {
 
   // --- actions -----------------------------------------------------------------
 
-  /** New attempt, prefilled from the previous attempt. */
-  function openNew() {
+  /** New attempt in `targetSessionId`, prefilled from the previous attempt. */
+  function openNew(targetSessionId: string) {
     batch(() => {
-      const last = lastAttempt();
+      sessionId.value = targetSessionId;
       editingId.value = null;
+      const prev = findPreviousAttempt(targetSessionId);
       activity.value =
-        last && findActivity(last.activity) ? last.activity : config.activities[0].name;
-      fill(last);
-      currentOutcome.value = last?.outcome ?? null;
-      // Collapse the context (activity, location) while still in the same session. An empty
-      // location must be visible: then it opens (and won't collapse until the location is filled).
-      const sameSession =
-        last !== null && Date.now() - new Date(last.loggedAt).getTime() < SAME_SESSION_MS;
-      contextOpen.value = !sameSession || !cleanText(values.value.location ?? '');
+        prev && findActivity(prev.activity) ? prev.activity : config.activities[0].name;
+      fillFromAttempt(prev);
+      hardTags.value = [];
+      currentOutcome.value = prev?.outcome ?? null;
+      kindOpen.value = false;
       show();
     });
   }
 
-  function openEdit(id: string) {
-    const attempt = attempts().find((a) => a.id === id);
+  function openEdit(targetSessionId: string, attemptId: string) {
+    const sess = sessions().find((s) => s.id === targetSessionId);
+    const attempt = sess?.attempts.find((a) => a.id === attemptId);
     if (!attempt) return;
     batch(() => {
+      sessionId.value = targetSessionId;
       editingId.value = attempt.id;
       activity.value = attempt.activity;
-      fill(attempt);
+      fillFromAttempt(attempt);
+      hardTags.value = attempt.hard ? [...attempt.hard] : [];
       currentOutcome.value = attempt.outcome;
-      contextOpen.value = false;
+      kindOpen.value = false;
       show();
     });
   }
 
   /**
-   * Switching activity: a new attempt loads that activity's previous attempt (location and
-   * fields); when editing, or with no previous attempt, the location and the values of fields
-   * both activities have are kept.
+   * Switching activity: a new attempt loads that activity's previous fields (same location first,
+   * then any location); when editing, or with no previous attempt, overlapping fields are kept.
    */
   function switchActivity(name: string) {
     batch(() => {
       const kept = values.value;
       activity.value = name;
-      const previous = editingId.value ? null : lastAttempt(name);
-      fill(previous ?? kept);
-      // A new attempt highlights that activity's previous outcome, or none; editing keeps its own.
+      const sid = sessionId.value;
+      const previous = !editingId.value && sid ? findPreviousAttempt(sid, name) : null;
+      if (previous) fillFromAttempt(previous);
+      else fillFromValues(kept);
       if (!editingId.value) currentOutcome.value = previous?.outcome ?? null;
     });
   }
@@ -139,68 +182,87 @@ export function createAttemptForm(store: Store) {
     typed.value = { ...typed.value, [field]: byTyping };
   }
 
-  /** Opens or collapses the context section; it stays open while the location is empty. */
-  function toggleContext() {
-    contextOpen.value = !contextOpen.value || missing.value.includes('location');
+  function toggleKind() {
+    kindOpen.value = !kindOpen.value;
+  }
+
+  function toggleHardTag(tag: string) {
+    const norm = normalizeName(tag);
+    if (!norm) return;
+    const current = hardTags.value;
+    if (current.includes(norm)) {
+      hardTags.value = current.filter((t) => t !== norm);
+    } else {
+      hardTags.value = [...current, norm];
+      hardText.value = '';
+    }
+  }
+
+  function addHardTag(raw: string) {
+    const norm = normalizeName(raw);
+    if (!norm) return;
+    if (!hardTags.value.includes(norm)) {
+      hardTags.value = [...hardTags.value, norm];
+    }
+    hardText.value = '';
   }
 
   function logAttempt(outcome: string) {
-    // The chips are inactive while a field is empty; this only guards against a stray tap.
     if (blocked.value) return;
+    const sid = sessionId.value;
+    if (!sid) return;
     const fields = Object.fromEntries(
       fieldNames.value.map((f) => [f, cleanText(values.value[f] ?? '')]),
     );
     const input = {
       activity: activity.value,
-      location: cleanText(values.value.location ?? ''),
       outcome,
       fields,
+      hard: hardTags.value,
     };
-    const id = editingId.value;
+    const eid = editingId.value;
     closeAfter(
-      id ? store.updateAttempt(id, input) : store.addAttempt(input),
+      eid ? store.updateAttempt(sid, eid, input) : store.addAttempt(sid, input),
       "Couldn't save the attempt",
     );
   }
 
-  /** Creates a new outcome in `category` and logs the attempt with it. */
-  function addOutcomeAndLog(name: string, category: Category) {
-    if (blocked.value) return;
-    const added = store.addOutcome({ name, category });
-    if (added.ok) logAttempt(name);
-    else closeAfter(added, "Couldn't save the attempt");
-  }
-
   function deleteAttempt() {
-    const id = editingId.value;
-    if (!id) return;
-    closeAfter(store.deleteAttempt(id), "Couldn't delete the attempt");
+    const sid = sessionId.value;
+    const eid = editingId.value;
+    if (!sid || !eid) return;
+    closeAfter(store.deleteAttempt(sid, eid), "Couldn't delete the attempt");
   }
 
   return {
-    // state (read by the components)
+    // state
     isOpen,
     openCount,
+    sessionId,
     editingId,
     activity,
     values,
     typed,
-    contextOpen,
-    outcomeText,
+    kindOpen,
+    hardTags,
+    hardText,
     currentOutcome,
     fieldNames,
+    availableOutcomes,
     missing,
     blocked,
-    attempts,
+    sessionLocation,
+    sessions,
     // actions
     openNew,
     openEdit,
     close,
     switchActivity,
     setField,
-    toggleContext,
+    toggleKind,
+    toggleHardTag,
+    addHardTag,
     logAttempt,
-    addOutcomeAndLog,
     deleteAttempt,
   };
 }

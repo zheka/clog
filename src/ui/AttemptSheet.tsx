@@ -1,21 +1,21 @@
 import { config } from '../config';
-import type { Store } from '../store';
 import type { AttemptForm } from './attemptForm';
 import { Chevron } from './Chevron';
+import { HardTagsField } from './HardTagsField';
+import { Icon } from './Icon';
 import { OutcomeField } from './OutcomeField';
 import { TextField } from './TextField';
-import { Icon } from './Icon';
 import { TwoTapButton } from './TwoTapButton';
 
 /**
- * The New/Edit Attempt sheet: context (activity, location), the activity's own fields from
- * config.ts, and the outcome. State and actions live in `form` (attemptForm.ts).
+ * The New/Edit Attempt sheet: collapsed Kind bar (`boulder`/`route`/`kilter`), the activity's
+ * own fields from config.ts, optional multi-select "What was hard" tags, fixed 1-tap Outcome
+ * chips, and two-tap Delete when editing.
  */
-export function AttemptSheet({ form, store }: { form: AttemptForm; store: Store }) {
+export function AttemptSheet({ form }: { form: AttemptForm }) {
   const editing = form.editingId.value !== null;
-  const expanded = form.contextOpen.value;
+  const expanded = form.kindOpen.value;
   const activity = form.activity.value;
-  const location = (form.values.value.location ?? '').trim() || 'Unknown Location';
   return (
     <div
       id="attemptSheet"
@@ -40,48 +40,36 @@ export function AttemptSheet({ form, store }: { form: AttemptForm; store: Store 
         </div>
 
         <form id="attemptForm" onSubmit={(e) => e.preventDefault()}>
-          {/* Collapsible context: activity and location */}
+          {/* Collapsible Kind bar (boulder / route / kilter) */}
           <div class="form-group">
-            <label>Context</label>
+            <label>Kind</label>
             <div
-              id="contextHeader"
+              id="kindHeader"
               class={expanded ? 'context-accordion-header' : 'context-accordion-header collapsed'}
               aria-expanded={expanded}
-              onClick={form.toggleContext}
+              onClick={form.toggleKind}
             >
-              <span id="contextSummaryText" class="context-summary">
-                {`${activity} • ${location}`}
+              <span id="kindSummaryText" class="context-summary">
+                {activity}
               </span>
               <Chevron />
             </div>
             <div
-              id="contextBody"
+              id="kindBody"
               class={expanded ? 'context-collapsible-body' : 'context-collapsible-body hidden'}
             >
-              <div class="form-group">
-                <label>Activity</label>
-                <div class="activity-picker" id="activityPicker">
-                  {config.activities.map((a) => (
-                    <button
-                      key={a.name}
-                      type="button"
-                      class={a.name === activity ? 'activity-tab active' : 'activity-tab'}
-                      data-activity={a.name}
-                      onClick={() => form.switchActivity(a.name)}
-                    >
-                      {a.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div class="form-group">
-                <label for="locationInput">Location</label>
-                <TextField
-                  form={form}
-                  field="location"
-                  id="locationInput"
-                  chipsId="locationChips"
-                />
+              <div class="activity-picker" id="activityPicker">
+                {config.activities.map((a) => (
+                  <button
+                    key={a.name}
+                    type="button"
+                    class={a.name === activity ? 'activity-tab active' : 'activity-tab'}
+                    data-activity={a.name}
+                    onClick={() => form.switchActivity(a.name)}
+                  >
+                    {a.name}
+                  </button>
+                ))}
               </div>
             </div>
           </div>
@@ -101,7 +89,11 @@ export function AttemptSheet({ form, store }: { form: AttemptForm; store: Store 
             ))}
           </div>
 
-          <OutcomeField form={form} store={store} />
+          {/* Optional multi-select "What was hard" tags */}
+          <HardTagsField form={form} />
+
+          {/* Fixed 1-tap Outcome chips */}
+          <OutcomeField form={form} />
 
           <div class="form-actions">
             <TwoTapButton

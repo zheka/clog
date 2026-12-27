@@ -1,26 +1,23 @@
-import { config, findActivity, type AppConfig } from '../config';
-import { sortByTime } from '../core/attempt';
-import { sortByName } from '../core/outcomes';
+import { config, findActivity, findOutcome, type AppConfig } from '../config';
+import { sortSessionsByTime } from '../core/sessions';
 import { cleanText, normalizeName } from '../core/text';
-import { CATEGORIES, FIXED_KEYS, type Attempt, type Category, type Outcome } from '../core/types';
+import { FIXED_KEYS, RATINGS, SESSION_KEYS, type Rating, type Session } from '../core/types';
 
 /** Schema version of backups and saved data (see "Versioning" in docs/design.md). */
-export const SCHEMA_VERSION = '0.1.0';
+export const SCHEMA_VERSION = '0.2.0';
 export const VERSION_TAG = `clog ${SCHEMA_VERSION}`;
 
 export interface Backup {
   version: string;
   exportedAt: string;
-  outcomes: Outcome[];
-  attempts: Attempt[];
+  sessions: Session[];
 }
 
-export function createBackup(attempts: Attempt[], outcomes: Outcome[], now = new Date()): Backup {
+export function createBackup(sessions: Session[], now = new Date()): Backup {
   return {
     version: VERSION_TAG,
     exportedAt: now.toISOString(),
-    outcomes: sortByName(outcomes),
-    attempts,
+    sessions,
   };
 }
 
@@ -78,87 +75,156 @@ export function versionProblem(version: unknown): string | null {
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
+const REQUIRED_ATTEMPT_STRINGS = ['id', 'loggedAt', 'activity', 'outcome'] as const;
+const SESSION_KEY_SET = new Set<string>(SESSION_KEYS);
+const FIXED_KEY_SET = new Set<string>(FIXED_KEYS);
+
 /** Every problem in parsed backup data, checked against the current config; empty when valid. */
 export function validateBackup(data: unknown, cfg: AppConfig = config): string[] {
   if (!isObject(data)) return ['the file is not a clog backup (expected a JSON object)'];
-  const problems: string[] = [];
   const versionError = versionProblem(data.version);
   if (versionError) return [versionError];
 
-  const outcomeNames = new Set<string>();
-  if (!Array.isArray(data.outcomes)) {
-    problems.push('"outcomes" must be a list');
-  } else {
-    data.outcomes.forEach((o, i) => {
-      const label = `outcome #${i + 1}`;
-      if (!isObject(o) || typeof o.name !== 'string') {
-        problems.push(`${label}: needs a "name"`);
-        return;
-      }
-      if (!o.name || normalizeName(o.name) !== o.name) {
-        problems.push(
-          `${label}: name "${o.name}" is not normalised (expected "${normalizeName(o.name)}")`,
-        );
-      }
-      if (outcomeNames.has(o.name)) problems.push(`${label}: "${o.name}" is defined twice`);
-      outcomeNames.add(o.name);
-      if (!CATEGORIES.includes(o.category as Category)) {
-        problems.push(
-          `${label} "${o.name}": category must be one of ${CATEGORIES.join(', ')} (got ${JSON.stringify(o.category)})`,
-        );
-      }
-    });
-  }
-
-  if (!Array.isArray(data.attempts)) {
-    problems.push('"attempts" must be a list');
+  const problems: string[] = [];
+  if (!Array.isArray(data.sessions)) {
+    problems.push('"sessions" must be a list');
     return problems;
   }
-  const ids = new Set<string>();
-  data.attempts.forEach((a, i) => {
-    if (!isObject(a)) {
-      problems.push(`attempt #${i + 1}: not an object`);
+
+  const sessionIds = new Set<string>();
+  const attemptIds = new Set<string>();
+
+  data.sessions.forEach((s, si) => {
+    const sNum = si + 1;
+    if (!isObject(s)) {
+      problems.push(`session #${sNum}: not an object`);
       return;
     }
-    const label = `attempt #${i + 1}${typeof a.id === 'string' && a.id ? ` (id ${a.id.slice(0, 8)}…)` : ''}`;
-    for (const key of FIXED_KEYS) {
-      if (typeof a[key] !== 'string' || a[key] === '') problems.push(`${label}: missing ${key}`);
+    const sLabel = `session #${sNum}${typeof s.id === 'string' && s.id ? ` (id ${s.id.slice(0, 8)}…)` : ''}`;
+
+    for (const key of Object.keys(s)) {
+      if (!SESSION_KEY_SET.has(key)) problems.push(`${sLabel}: unknown field "${key}"`);
     }
-    for (const [key, value] of Object.entries(a)) {
-      if (typeof value !== 'string') {
-        problems.push(`${label}: ${key} must be text (got ${JSON.stringify(value)})`);
-      } else if (key !== 'id' && key !== 'loggedAt' && cleanText(value) !== value) {
-        problems.push(`${label}: ${key} "${value}" is not cleaned (extra spaces?)`);
-      } else if (!(FIXED_KEYS as readonly string[]).includes(key) && !(key in cfg.fields)) {
-        problems.push(`${label}: unknown field "${key}"`);
+
+    if (typeof s.id !== 'string' || s.id === '') {
+      problems.push(`${sLabel}: missing id`);
+    } else {
+      if (sessionIds.has(s.id)) problems.push(`${sLabel}: duplicate id`);
+      sessionIds.add(s.id);
+    }
+
+    if (typeof s.startedAt !== 'string' || s.startedAt === '') {
+      problems.push(`${sLabel}: missing startedAt`);
+    } else if (Number.isNaN(Date.parse(s.startedAt))) {
+      problems.push(`${sLabel}: startedAt "${s.startedAt}" is not a valid time`);
+    }
+
+    if (typeof s.location !== 'string' || s.location === '') {
+      problems.push(`${sLabel}: missing location`);
+    } else if (cleanText(s.location) !== s.location) {
+      problems.push(`${sLabel}: location "${s.location}" is not cleaned (extra spaces?)`);
+    }
+
+    if (s.before !== undefined && !RATINGS.includes(s.before as Rating)) {
+      problems.push(`${sLabel}: before must be -1, 0, or 1 (got ${JSON.stringify(s.before)})`);
+    }
+    if (s.after !== undefined && !RATINGS.includes(s.after as Rating)) {
+      problems.push(`${sLabel}: after must be -1, 0, or 1 (got ${JSON.stringify(s.after)})`);
+    }
+
+    if (!Array.isArray(s.attempts)) {
+      problems.push(`${sLabel}: "attempts" must be a list`);
+      return;
+    }
+
+    s.attempts.forEach((a, ai) => {
+      const aNum = ai + 1;
+      if (!isObject(a)) {
+        problems.push(`session #${sNum}, attempt #${aNum}: not an object`);
+        return;
       }
-    }
-    if (typeof a.id === 'string' && a.id) {
-      if (ids.has(a.id)) problems.push(`${label}: duplicate id`);
-      ids.add(a.id);
-    }
-    if (typeof a.loggedAt === 'string' && Number.isNaN(Date.parse(a.loggedAt))) {
-      problems.push(`${label}: loggedAt "${a.loggedAt}" is not a valid time`);
-    }
-    if (typeof a.activity === 'string' && a.activity && !findActivity(a.activity, cfg)) {
-      problems.push(`${label}: unknown activity "${a.activity}"`);
-    }
-    if (typeof a.outcome === 'string' && a.outcome && !outcomeNames.has(a.outcome)) {
-      problems.push(`${label}: outcome "${a.outcome}" is not defined`);
-    }
+      const aLabel = `session #${sNum}, attempt #${aNum}${typeof a.id === 'string' && a.id ? ` (id ${a.id.slice(0, 8)}…)` : ''}`;
+
+      for (const key of REQUIRED_ATTEMPT_STRINGS) {
+        if (typeof a[key] !== 'string' || a[key] === '') {
+          problems.push(`${aLabel}: missing ${key}`);
+        }
+      }
+
+      if (typeof a.id === 'string' && a.id) {
+        if (attemptIds.has(a.id)) problems.push(`${aLabel}: duplicate id`);
+        attemptIds.add(a.id);
+      }
+
+      if (typeof a.loggedAt === 'string' && a.loggedAt && Number.isNaN(Date.parse(a.loggedAt))) {
+        problems.push(`${aLabel}: loggedAt "${a.loggedAt}" is not a valid time`);
+      }
+
+      const activityCfg =
+        typeof a.activity === 'string' && a.activity ? findActivity(a.activity, cfg) : undefined;
+      if (typeof a.activity === 'string' && a.activity && !activityCfg) {
+        problems.push(`${aLabel}: unknown activity "${a.activity}"`);
+      }
+
+      if (typeof a.outcome === 'string' && a.outcome) {
+        const validOutcome = activityCfg
+          ? activityCfg.outcomes.includes(a.outcome)
+          : Boolean(findOutcome(a.outcome, cfg));
+        if (!validOutcome) {
+          problems.push(`${aLabel}: outcome "${a.outcome}" is not valid`);
+        }
+      }
+
+      if ('hard' in a && a.hard !== undefined) {
+        if (!Array.isArray(a.hard)) {
+          problems.push(`${aLabel}: hard must be a list of tags`);
+        } else if (a.hard.length === 0) {
+          problems.push(`${aLabel}: hard must not be empty (omit when empty)`);
+        } else {
+          const seenTags = new Set<string>();
+          for (const tag of a.hard) {
+            if (typeof tag !== 'string' || tag === '') {
+              problems.push(
+                `${aLabel}: hard tag must be non-empty text (got ${JSON.stringify(tag)})`,
+              );
+            } else if (normalizeName(tag) !== tag) {
+              problems.push(
+                `${aLabel}: hard tag "${tag}" is not normalised (expected "${normalizeName(tag)}")`,
+              );
+            } else if (seenTags.has(tag)) {
+              problems.push(`${aLabel}: duplicate hard tag "${tag}"`);
+            } else {
+              seenTags.add(tag);
+            }
+          }
+        }
+      }
+
+      for (const [key, value] of Object.entries(a)) {
+        if (FIXED_KEY_SET.has(key)) continue;
+        if (!(key in cfg.fields)) {
+          problems.push(`${aLabel}: unknown field "${key}"`);
+        } else if (typeof value !== 'string') {
+          problems.push(`${aLabel}: ${key} must be text (got ${JSON.stringify(value)})`);
+        } else if (cleanText(value) !== value) {
+          problems.push(`${aLabel}: ${key} "${value}" is not cleaned (extra spaces?)`);
+        }
+      }
+    });
   });
+
   return problems;
 }
 
 /**
  * Reads a backup file strictly: all-or-nothing, nothing is fixed silently.
  * Throws BackupError listing every problem (or a SyntaxError for invalid JSON).
- * Returns the attempts oldest first.
+ * Returns sessions (and nested attempts) oldest first.
  */
-export function parseBackup(text: string): { attempts: Attempt[]; outcomes: Outcome[] } {
+export function parseBackup(text: string): { sessions: Session[] } {
   const data: unknown = JSON.parse(text);
   const problems = validateBackup(data);
   if (problems.length > 0) throw new BackupError(problems);
   const backup = data as Backup;
-  return { attempts: sortByTime(backup.attempts), outcomes: backup.outcomes };
+  return { sessions: sortSessionsByTime(backup.sessions) };
 }

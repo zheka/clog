@@ -1,29 +1,28 @@
 import { config } from '../config';
-import { suggestValues } from '../core/suggestions';
-import { cleanText } from '../core/text';
+import { suggestFieldValues } from '../core/suggestions';
 import type { AttemptForm } from './attemptForm';
 import { ChipRow } from './ChipRow';
 import { DoneInput } from './DoneInput';
 
 interface Props {
   form: AttemptForm;
-  /** `location` or an activity field such as `grade`. */
+  /** An activity field such as `grade` or `angle`. */
   field: string;
   id: string;
   chipsId: string;
 }
 
-/** A required text field with its chip row: recent values, matches first while typing. */
+/** A required activity text field with its chip row: recent values, matches first while typing. */
 export function TextField({ form, field, id, chipsId }: Props) {
   const value = form.values.value[field] ?? '';
   // Only text the user typed filters the chips, not a prefilled value.
   const query = form.typed.value[field] ? value : '';
   const scope = {
     activity: form.activity.value,
-    location: cleanText(form.values.value.location ?? ''),
+    location: form.sessionLocation.value,
   };
-  const suggestions = suggestValues(
-    form.attempts(),
+  const suggestions = suggestFieldValues(
+    form.sessions(),
     field,
     query,
     scope,
@@ -35,7 +34,7 @@ export function TextField({ form, field, id, chipsId }: Props) {
       <DoneInput
         id={id}
         class="required-input"
-        // Red hint while empty: all fields are required (the hint is never part of the value).
+        // Red hint while empty: all activity fields are required.
         placeholder={`add ${field}`}
         value={value}
         onInput={(text) => form.setField(field, text, true)}

@@ -1,4 +1,5 @@
-import type { Attempt, Outcome } from '../core/types';
+import { sortSessionsByTime } from '../core/sessions';
+import type { Session } from '../core/types';
 import { isNewerVersion, validateBackup, VERSION_TAG } from './backup';
 
 /** All app data lives under one key, shaped like a backup (without `exportedAt`). */
@@ -26,7 +27,7 @@ export function savedSize(): number {
 }
 
 export type ParseResult =
-  | { ok: true; attempts: Attempt[]; outcomes: Outcome[] }
+  | { ok: true; sessions: Session[] }
   /**
    * The saved data can't be used: `raw` is the saved text, unchanged. `newer`: a newer version
    * of the app saved it, so the data is fine and updating this app is the fix.
@@ -35,10 +36,10 @@ export type ParseResult =
 
 /**
  * Reads saved text; nothing saved is empty data. The data is checked like an import (version,
- * and consistency with the config). (Future schema changes will migrate the data here, silently.)
+ * and consistency with the config).
  */
 export function parseSaved(raw: string | null): ParseResult {
-  if (!raw) return { ok: true, attempts: [], outcomes: [] };
+  if (!raw) return { ok: true, sessions: [] };
   let data: unknown;
   try {
     data = JSON.parse(raw);
@@ -55,10 +56,10 @@ export function parseSaved(raw: string | null): ParseResult {
     const version = (data as { version?: unknown } | null)?.version;
     return { ok: false, problems, raw, newer: isNewerVersion(version) };
   }
-  const { attempts, outcomes } = data as { attempts: Attempt[]; outcomes: Outcome[] };
-  return { ok: true, attempts, outcomes };
+  const { sessions } = data as { sessions: Session[] };
+  return { ok: true, sessions: sortSessionsByTime(sessions) };
 }
 
-export function serialize(attempts: Attempt[], outcomes: Outcome[]): string {
-  return JSON.stringify({ version: VERSION_TAG, outcomes, attempts });
+export function serialize(sessions: Session[]): string {
+  return JSON.stringify({ version: VERSION_TAG, sessions });
 }

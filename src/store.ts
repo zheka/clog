@@ -1,12 +1,18 @@
 import { signal, type ReadonlySignal } from '@preact/signals';
 import { createAttempt, withChanges, type AttemptInput } from './core/attempt';
-import type { Attempt, Outcome } from './core/types';
+import {
+  createSession,
+  sortSessionsByTime,
+  updateSession as applySessionPatch,
+  type SessionInput,
+  type SessionPatch,
+} from './core/sessions';
+import type { Session } from './core/types';
 import { parseSaved, serialize, type SavedText } from './data/storage';
 
 export interface State {
   /** Oldest first. */
-  readonly attempts: Attempt[];
-  readonly outcomes: Outcome[];
+  readonly sessions: Session[];
 }
 
 /** Whether the saved data can be used. While it can't, the app shows only the problem screen. */
@@ -19,20 +25,25 @@ export type Status =
   | { kind: 'problem'; problems: string[]; raw: string; newer: boolean };
 
 /**
- * What became of a change. `gone`: the attempt was deleted (in another window). `storage`: the
- * browser's storage failed (full, or blocked). `unreadable`: the saved data can't be used (the
- * status is now `problem`, and the problem screen says why).
+ * What became of a change. `gone`: the session or attempt was deleted (in another window).
+ * `storage`: the browser's storage failed (full, or blocked). `unreadable`: the saved data
+ * can't be used (the status is now `problem`, and the problem screen says why).
  */
-export type Result =
-  { ok: true } | { ok: false; reason: 'gone' | 'storage' | 'unreadable'; message: string };
+export type Failure = {
+  ok: false;
+  reason: 'gone' | 'storage' | 'unreadable';
+  message: string;
+};
+export type Result = { ok: true } | Failure;
+export type AddSessionResult = { ok: true; id: string } | Failure;
 
 export type Listener = (state: State, prev: State) => void;
 
 /**
  * The saved data: app state, and the only functions that change it.
  *
- * Every change replaces the state (arrays are never mutated, so `state.attempts !==
- * prev.attempts` means attempts changed), saves it, then publishes it: views read `state` (a
+ * Every change replaces the state (arrays are never mutated, so `state.sessions !==
+ * prev.sessions` means sessions changed), saves it, then publishes it: views read `state` (a
  * signal), others can `subscribe`. Changes never throw: they return a `Result`, and when nothing
  * could be saved, nothing changes.
  *
@@ -45,13 +56,17 @@ export interface Store {
   readonly status: ReadonlySignal<Status>;
   /** Calls `listener` after every change of the state. Returns a function that unsubscribes. */
   subscribe(listener: Listener): () => void;
-  addAttempt(input: AttemptInput): Result;
-  /** `gone` if the attempt no longer exists. */
-  updateAttempt(id: string, input: AttemptInput): Result;
-  /** An attempt that no longer exists counts as deleted. */
-  deleteAttempt(id: string): Result;
-  /** Registers an outcome unless one with the same (normalised) name exists. */
-  addOutcome(outcome: Outcome): Result;
+  addSession(input: SessionInput): AddSessionResult;
+  /** `gone` if the session no longer exists. */
+  updateSession(sessionId: string, patch: SessionPatch): Result;
+  /** A session that no longer exists counts as deleted. */
+  deleteSession(sessionId: string): Result;
+  /** `gone` if the session no longer exists. */
+  addAttempt(sessionId: string, input: AttemptInput): Result;
+  /** `gone` if the session or attempt no longer exists. */
+  updateAttempt(sessionId: string, attemptId: string, input: AttemptInput): Result;
+  /** A session or attempt that no longer exists counts as deleted. */
+  deleteAttempt(sessionId: string, attemptId: string): Result;
   /** Replaces everything (an imported backup). */
   replaceAll(state: State): Result;
   /** Takes in what other windows saved, if anything. */
@@ -65,10 +80,10 @@ const OK: Result = { ok: true };
 function problem({ problems, raw, newer }: { problems: string[]; raw: string; newer: boolean }) {
   return { kind: 'problem', problems, raw, newer } as const;
 }
-const EMPTY: State = { attempts: [], outcomes: [] };
+const EMPTY: State = { sessions: [] };
 
-/** A storage call that threw, as a Result. */
-export function storageFailure(err: unknown): Result {
+/** A storage call that threw, as a Failure. */
+export function storageFailure(err: unknown): Failure {
   // A DOMException (e.g. QuotaExceededError) has a message but isn't always an Error.
   const message = (err as { message?: unknown } | null)?.message ?? String(err);
   return { ok: false, reason: 'storage', message: String(message) };
@@ -82,9 +97,7 @@ export function createStore(storage: SavedText): Store {
    */
   let lastSeen = storage.read();
   const loaded = parseSaved(lastSeen);
-  const current = signal<State>(
-    loaded.ok ? { attempts: loaded.attempts, outcomes: loaded.outcomes } : EMPTY,
-  );
+  const current = signal<State>(loaded.ok ? { sessions: loaded.sessions } : EMPTY);
   const status = signal<Status>(loaded.ok ? { kind: 'ready' } : problem(loaded));
   const listeners = new Set<Listener>();
 
@@ -113,7 +126,7 @@ export function createStore(storage: SavedText): Store {
       return { ok: false, reason: 'unreadable', message: parsed.problems[0] };
     }
     lastSeen = raw;
-    publish({ attempts: parsed.attempts, outcomes: parsed.outcomes });
+    publish({ sessions: parsed.sessions });
     return OK;
   }
 
@@ -130,7 +143,7 @@ export function createStore(storage: SavedText): Store {
       return { ok: false, reason: 'gone', message: 'it was deleted in another window' };
     }
     if (next === state) return OK;
-    const raw = serialize(next.attempts, next.outcomes);
+    const raw = serialize(next.sessions);
     try {
       storage.write(raw);
     } catch (err) {
@@ -150,36 +163,78 @@ export function createStore(storage: SavedText): Store {
       return () => listeners.delete(listener);
     },
 
-    addAttempt(input) {
-      const attempt = createAttempt(input);
-      return change((s) => ({ ...s, attempts: [...s.attempts, attempt] }));
+    addSession(input) {
+      const session = createSession(input);
+      const res = change((s) => ({
+        sessions: sortSessionsByTime([...s.sessions, session]),
+      }));
+      return res.ok ? { ok: true, id: session.id } : res;
     },
 
-    updateAttempt(id, input) {
+    updateSession(sessionId, patch) {
       return change((s) => {
-        if (!s.attempts.some((a) => a.id === id)) return 'gone';
-        return { ...s, attempts: s.attempts.map((a) => (a.id === id ? withChanges(a, input) : a)) };
+        if (!s.sessions.some((sess) => sess.id === sessionId)) return 'gone';
+        return {
+          sessions: s.sessions.map((sess) =>
+            sess.id === sessionId ? applySessionPatch(sess, patch) : sess,
+          ),
+        };
       });
     },
 
-    deleteAttempt(id) {
+    deleteSession(sessionId) {
       return change((s) =>
-        s.attempts.some((a) => a.id === id)
-          ? { ...s, attempts: s.attempts.filter((a) => a.id !== id) }
+        s.sessions.some((sess) => sess.id === sessionId)
+          ? { sessions: s.sessions.filter((sess) => sess.id !== sessionId) }
           : s,
       );
     },
 
-    addOutcome(outcome) {
-      return change((s) =>
-        s.outcomes.some((o) => o.name === outcome.name)
-          ? s
-          : { ...s, outcomes: [...s.outcomes, outcome] },
-      );
+    addAttempt(sessionId, input) {
+      const attempt = createAttempt(input);
+      return change((s) => {
+        if (!s.sessions.some((sess) => sess.id === sessionId)) return 'gone';
+        return {
+          sessions: s.sessions.map((sess) =>
+            sess.id === sessionId ? { ...sess, attempts: [...sess.attempts, attempt] } : sess,
+          ),
+        };
+      });
+    },
+
+    updateAttempt(sessionId, attemptId, input) {
+      return change((s) => {
+        const sess = s.sessions.find((x) => x.id === sessionId);
+        if (!sess || !sess.attempts.some((a) => a.id === attemptId)) return 'gone';
+        return {
+          sessions: s.sessions.map((x) =>
+            x.id === sessionId
+              ? {
+                  ...x,
+                  attempts: x.attempts.map((a) => (a.id === attemptId ? withChanges(a, input) : a)),
+                }
+              : x,
+          ),
+        };
+      });
+    },
+
+    deleteAttempt(sessionId, attemptId) {
+      return change((s) => {
+        const sess = s.sessions.find((x) => x.id === sessionId);
+        if (!sess || !sess.attempts.some((a) => a.id === attemptId)) return s;
+        return {
+          sessions: s.sessions.map((x) =>
+            x.id === sessionId
+              ? { ...x, attempts: x.attempts.filter((a) => a.id !== attemptId) }
+              : x,
+          ),
+        };
+      });
     },
 
     replaceAll(next) {
-      return change(() => next);
+      return change(() => ({ sessions: sortSessionsByTime(next.sessions) }));
     },
 
     refresh: takeIn,

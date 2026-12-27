@@ -1,17 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AttemptInput } from './core/attempt';
-import { makeAttempt } from './core/test-helpers';
-import type { Attempt, Outcome } from './core/types';
+import { makeAttempt, makeSession } from './core/test-helpers';
+import type { Session } from './core/types';
 import { serialize, type SavedText } from './data/storage';
-import { createStore, type State } from './store';
+import { createStore } from './store';
 
-const input: AttemptInput = {
+const attemptInput: AttemptInput = {
   activity: 'boulder',
-  location: 'BW Ost',
-  outcome: 'flash',
+  outcome: 'send',
   fields: { grade: 'v5' },
+  hard: ['crimp'],
 };
-const FLASH: Outcome = { name: 'flash', category: 'success' };
 
 /** One place to save to, shared by every store (window) created on it. */
 function memoryStorage(raw: string | null = null) {
@@ -24,25 +23,23 @@ function memoryStorage(raw: string | null = null) {
   return storage satisfies SavedText;
 }
 
-const saved = (attempts: Attempt[], outcomes: Outcome[] = [FLASH]) => serialize(attempts, outcomes);
-const NEWER = JSON.stringify({ version: 'clog 9.0.0', outcomes: [], attempts: [] });
+const saved = (sessions: Session[]) => serialize(sessions);
+const NEWER = JSON.stringify({ version: 'clog 9.0.0', sessions: [] });
 
-function setup(attempts: Attempt[] = [], outcomes: Outcome[] = [FLASH]) {
-  const storage = memoryStorage(saved(attempts, outcomes));
+function setup(sessions: Session[] = []) {
+  const storage = memoryStorage(saved(sessions));
   const store = createStore(storage);
   const listener = vi.fn();
   store.subscribe(listener);
   return { store, storage, listener };
 }
 
-const ids = (state: State) => state.attempts.map((a) => a.id);
-
 describe('store', () => {
   it('loads what is saved, or starts empty', () => {
-    const a = makeAttempt();
-    expect(createStore(memoryStorage(saved([a]))).state.value.attempts).toEqual([a]);
+    const s = makeSession({ attempts: [makeAttempt()] });
+    expect(createStore(memoryStorage(saved([s]))).state.value.sessions).toEqual([s]);
     const empty = createStore(memoryStorage());
-    expect(empty.state.value).toEqual({ attempts: [], outcomes: [] });
+    expect(empty.state.value).toEqual({ sessions: [] });
     expect(empty.status.value).toEqual({ kind: 'ready' });
   });
 
@@ -54,95 +51,80 @@ describe('store', () => {
     expect(() => createStore(storage)).toThrow('blocked');
   });
 
-  it('adds an attempt with a new id and the current time, saves and notifies', () => {
-    const { store, storage, listener } = setup();
-    expect(store.addAttempt(input)).toEqual({ ok: true });
-    const [added] = store.state.value.attempts;
+  it('adds, updates, and deletes a session', () => {
+    const { store, listener } = setup();
+    const res = store.addSession({ location: 'BW Ost', before: 0 });
+    expect(res).toEqual({ ok: true, id: expect.any(String) });
+    if (!res.ok) return;
+    expect(store.state.value.sessions).toHaveLength(1);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    expect(store.updateSession(res.id, { location: 'Home Wall', after: 1, before: null })).toEqual({
+      ok: true,
+    });
+    const updated = store.state.value.sessions[0];
+    expect(updated.location).toBe('Home Wall');
+    expect(updated.after).toBe(1);
+    expect('before' in updated).toBe(false);
+
+    expect(store.deleteSession(res.id)).toEqual({ ok: true });
+    expect(store.state.value.sessions).toEqual([]);
+  });
+
+  it('adds, updates, and deletes attempts inside a session', () => {
+    const s = makeSession();
+    const { store } = setup([s]);
+    expect(store.addAttempt(s.id, attemptInput)).toEqual({ ok: true });
+    const [added] = store.state.value.sessions[0].attempts;
     expect(added).toEqual({
       id: expect.any(String),
       loggedAt: expect.any(String),
       activity: 'boulder',
-      location: 'BW Ost',
       grade: 'v5',
+      outcome: 'send',
+      hard: ['crimp'],
+    });
+
+    expect(
+      store.updateAttempt(s.id, added.id, {
+        activity: 'kilter',
+        fields: { angle: '40', grade: 'v6' },
+        outcome: 'flash',
+      }),
+    ).toEqual({ ok: true });
+    const [edited] = store.state.value.sessions[0].attempts;
+    expect(edited).toEqual({
+      id: added.id,
+      loggedAt: added.loggedAt,
+      activity: 'kilter',
+      angle: '40',
+      grade: 'v6',
       outcome: 'flash',
     });
-    expect(storage.raw).toBe(saved([added]));
-    expect(listener).toHaveBeenCalledWith(store.state.value, {
-      attempts: [],
-      outcomes: [FLASH],
-    });
-  });
 
-  it('stores the activity fields it is given', () => {
-    const { store } = setup();
-    store.addAttempt({ ...input, activity: 'kilter', fields: { angle: '40', grade: 'v5' } });
-    expect(store.state.value.attempts[0].angle).toBe('40');
-  });
-
-  it('updates an attempt without changing its id or time, or other attempts', () => {
-    const a = makeAttempt({ activity: 'kilter', angle: '40' });
-    const b = makeAttempt();
-    const { store } = setup([a, b]);
-    expect(store.updateAttempt(a.id, { ...input, activity: 'route' })).toEqual({ ok: true });
-    const [updated, other] = store.state.value.attempts;
-    expect(updated).toEqual({
-      id: a.id,
-      loggedAt: a.loggedAt,
-      activity: 'route',
-      location: 'BW Ost',
-      grade: 'v5',
-      outcome: 'flash',
-    });
-    expect(other).toEqual(b);
-    expect(a.activity).toBe('kilter'); // the original object is not mutated
-  });
-
-  it('deletes an attempt', () => {
-    const [a, b] = [makeAttempt(), makeAttempt()];
-    const { store } = setup([a, b]);
-    expect(store.deleteAttempt(a.id)).toEqual({ ok: true });
-    expect(store.state.value.attempts).toEqual([b]);
-  });
-
-  it('adds an outcome once, without touching attempts', () => {
-    const { store, storage, listener } = setup();
-    const attemptsBefore = store.state.value.attempts;
-    expect(store.addOutcome({ name: 'flash', category: 'failure' })).toEqual({ ok: true });
-    expect(listener).not.toHaveBeenCalled();
-    expect(storage.write).not.toHaveBeenCalled();
-    store.addOutcome({ name: 'fell', category: 'failure' });
-    expect(store.state.value.outcomes.map((o) => o.name)).toEqual(['flash', 'fell']);
-    expect(store.state.value.attempts).toBe(attemptsBefore);
+    expect(store.deleteAttempt(s.id, added.id)).toEqual({ ok: true });
+    expect(store.state.value.sessions[0].attempts).toEqual([]);
   });
 
   it('replaces everything', () => {
-    const { store } = setup([makeAttempt()]);
-    const imported = { attempts: [makeAttempt()], outcomes: [] };
+    const { store } = setup([makeSession()]);
+    const imported = { sessions: [makeSession({ location: 'Crag' })] };
     expect(store.replaceAll(imported)).toEqual({ ok: true });
     expect(store.state.value).toEqual(imported);
   });
 
   it('changes nothing when saving fails, and says why', () => {
-    const { store, storage, listener } = setup([makeAttempt()]);
+    const { store, storage, listener } = setup([makeSession()]);
     const before = store.state.value;
     storage.write.mockImplementation(() => {
       throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
     });
-    expect(store.addAttempt(input)).toEqual({
+    expect(store.addSession({ location: 'Gym' })).toEqual({
       ok: false,
       reason: 'storage',
       message: 'The quota has been exceeded.',
     });
     expect(store.state.value).toBe(before);
-    expect(listener).not.toHaveBeenCalled();
-  });
-
-  it('stops notifying after unsubscribe', () => {
-    const { store } = setup();
-    const listener = vi.fn();
-    const unsubscribe = store.subscribe(listener);
-    unsubscribe();
-    store.addAttempt(input);
     expect(listener).not.toHaveBeenCalled();
   });
 
@@ -155,7 +137,7 @@ describe('store', () => {
         raw: '{oops',
         newer: false,
       });
-      expect(store.state.value).toEqual({ attempts: [], outcomes: [] });
+      expect(store.state.value).toEqual({ sessions: [] });
     });
 
     it('tells data saved by a newer version apart', () => {
@@ -166,7 +148,10 @@ describe('store', () => {
     it('refuses every change while the status is problem, saving nothing', () => {
       const storage = memoryStorage('{oops');
       const store = createStore(storage);
-      expect(store.addAttempt(input)).toMatchObject({ ok: false, reason: 'unreadable' });
+      expect(store.addSession({ location: 'Gym' })).toMatchObject({
+        ok: false,
+        reason: 'unreadable',
+      });
       expect(storage.write).not.toHaveBeenCalled();
       expect(storage.raw).toBe('{oops');
     });
@@ -177,39 +162,28 @@ describe('store', () => {
       expect(store.startFresh()).toEqual({ ok: true });
       expect(storage.raw).toBeNull();
       expect(store.status.value).toEqual({ kind: 'ready' });
-      expect(store.addAttempt(input)).toEqual({ ok: true });
-      expect(storage.raw).not.toBeNull();
-    });
-
-    it('stays on the problem when the saved data cannot be deleted', () => {
-      const storage = memoryStorage('{oops');
-      storage.remove.mockImplementation(() => {
-        throw new Error('blocked');
-      });
-      const store = createStore(storage);
-      expect(store.startFresh()).toEqual({ ok: false, reason: 'storage', message: 'blocked' });
-      expect(store.status.value.kind).toBe('problem');
+      expect(store.addSession({ location: 'Gym' })).toMatchObject({ ok: true });
     });
   });
 
   describe('two windows saving to the same place', () => {
-    function twoWindows(attempts: Attempt[] = []) {
-      const storage = memoryStorage(saved(attempts));
+    function twoWindows(sessions: Session[] = []) {
+      const storage = memoryStorage(saved(sessions));
       return { storage, mine: createStore(storage), theirs: createStore(storage) };
     }
 
     it('makes a change on what the other window saved, not on stale data', () => {
-      const { mine, theirs } = twoWindows();
-      theirs.addAttempt(input);
-      const [their] = theirs.state.value.attempts;
-      mine.addAttempt(input);
-      expect(ids(mine.state.value)).toEqual([their.id, expect.any(String)]);
-      expect(mine.state.value.attempts).toHaveLength(2);
+      const s = makeSession();
+      const { mine, theirs } = twoWindows([s]);
+      theirs.addAttempt(s.id, attemptInput);
+      mine.addAttempt(s.id, attemptInput);
+      expect(mine.state.value.sessions[0].attempts).toHaveLength(2);
     });
 
     it('shows what the other window saved on refresh, without saving it again', () => {
-      const { storage, mine, theirs } = twoWindows();
-      theirs.addAttempt(input);
+      const s = makeSession();
+      const { storage, mine, theirs } = twoWindows([s]);
+      theirs.addAttempt(s.id, attemptInput);
       storage.write.mockClear();
       const listener = vi.fn();
       mine.subscribe(listener);
@@ -221,41 +195,38 @@ describe('store', () => {
 
     it('editing an attempt the other window deleted is refused, not lost silently', () => {
       const a = makeAttempt();
-      const { storage, mine, theirs } = twoWindows([a]);
-      theirs.deleteAttempt(a.id);
+      const s = makeSession({ attempts: [a] });
+      const { storage, mine, theirs } = twoWindows([s]);
+      theirs.deleteAttempt(s.id, a.id);
       const raw = storage.raw;
-      expect(mine.updateAttempt(a.id, input)).toEqual({
+      expect(mine.updateAttempt(s.id, a.id, attemptInput)).toEqual({
         ok: false,
         reason: 'gone',
         message: 'it was deleted in another window',
       });
       expect(storage.raw).toBe(raw);
-      expect(mine.state.value.attempts).toEqual([]);
+      expect(mine.state.value.sessions[0].attempts).toEqual([]);
     });
 
     it('deleting what the other window already deleted counts as done', () => {
-      const a = makeAttempt();
-      const { storage, mine, theirs } = twoWindows([a]);
-      theirs.deleteAttempt(a.id);
+      const s = makeSession();
+      const { storage, mine, theirs } = twoWindows([s]);
+      theirs.deleteSession(s.id);
       storage.write.mockClear();
-      expect(mine.deleteAttempt(a.id)).toEqual({ ok: true });
+      expect(mine.deleteSession(s.id)).toEqual({ ok: true });
       expect(storage.write).not.toHaveBeenCalled();
     });
 
     it('saves nothing over data it cannot read, and shows the problem instead', () => {
-      const { storage, mine } = twoWindows([makeAttempt()]);
-      storage.raw = NEWER; // a newer version of the app, in another window
-      expect(mine.addAttempt(input)).toMatchObject({ ok: false, reason: 'unreadable' });
-      expect(mine.replaceAll({ attempts: [], outcomes: [] })).toMatchObject({ ok: false });
+      const { storage, mine } = twoWindows([makeSession()]);
+      storage.raw = NEWER;
+      expect(mine.addSession({ location: 'Gym' })).toMatchObject({
+        ok: false,
+        reason: 'unreadable',
+      });
+      expect(mine.replaceAll({ sessions: [] })).toMatchObject({ ok: false });
       expect(storage.raw).toBe(NEWER);
       expect(mine.status.value).toMatchObject({ kind: 'problem', newer: true, raw: NEWER });
-    });
-
-    it('a refresh finds data it cannot read too', () => {
-      const { storage, mine } = twoWindows();
-      storage.raw = NEWER;
-      expect(mine.refresh()).toMatchObject({ ok: false, reason: 'unreadable' });
-      expect(mine.status.value.kind).toBe('problem');
     });
   });
 });

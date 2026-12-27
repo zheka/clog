@@ -8,13 +8,15 @@
   --text: #f3f4f6;
   --text-muted: #9ca3af;
   --success: #10b981;
+  --send: #14b8a6;
   --failure: #ef4444;
   --work: #6b7280;
+  --warn: #f59e0b;
   --chip-bg: #2d3748;
   --chip-border: #4a5568;
   /* Narrowest a chip gets, so short values (a one-digit grade) are still easy to tap */
   --chip-min-width: 64px;
-  /* Shared by every chip (fields, location, outcomes), so they can't drift apart */
+  /* Shared by every chip (fields, location, hard tags, outcomes), so they can't drift apart */
   --chip-height: 48px;
   --chip-radius: 24px;
   --chip-font-size: 1rem;
@@ -85,8 +87,6 @@ body {
 .app-container {
   width: 100%;
   max-width: var(--app-width);
-  /* centred on wide screens; always full width on a phone, whatever the content (body used to
-     centre #app, which then shrank to its content: 282px for an empty history) */
   margin: 0 auto;
   min-height: 100vh;
   min-height: 100dvh;
@@ -111,20 +111,32 @@ header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
+}
+
+.header-session {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
 }
 
 h1 {
-  font-size: 1.25rem;
+  font-size: 1.2rem;
   font-weight: 700;
-  letter-spacing: -0.5px;
+  letter-spacing: -0.4px;
+  line-height: 1.25;
 }
 
-.menu-btn {
+.menu-btn,
+.back-btn {
   background: var(--input-bg);
   border: 1px solid var(--border);
   color: var(--text);
   width: 38px;
   height: 38px;
+  flex: none;
   border-radius: 10px;
   display: flex;
   justify-content: center;
@@ -133,7 +145,8 @@ h1 {
   transition: all 0.15s ease;
 }
 
-.menu-btn:active {
+.menu-btn:active,
+.back-btn:active {
   border-color: var(--primary);
   color: var(--primary);
 }
@@ -147,100 +160,461 @@ main {
   padding-bottom: calc(90px + var(--safe-bottom));
 }
 
-.history-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .empty-state {
   text-align: center;
   padding: 40px 16px;
   color: var(--text-muted);
+  line-height: 1.5;
 }
 
-/* Group Container by Location & Kind */
-/* Each session is a frame; its attempts are borderless blocks inside it */
-.group-container {
+/* Home screen */
+.home-screen,
+.session-screen {
   display: flex;
   flex-direction: column;
+  gap: 14px;
+}
+
+/* Periodization graph card */
+.period-card {
   background: var(--card-bg);
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 0 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.group-header {
+.period-card-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+}
+
+.period-card-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.period-range-group {
+  display: inline-flex;
+  gap: 4px;
+  background: var(--input-bg);
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.period-range-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.period-range-btn.active {
+  background: var(--primary);
+  color: #fff;
+}
+
+.period-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.svg-track-label {
+  fill: var(--text-muted);
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.svg-grid {
+  stroke: var(--border);
+  stroke-width: 0.75;
+  stroke-dasharray: 2 3;
+  opacity: 0.65;
+}
+
+.svg-axis {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.svg-axis-label {
+  fill: var(--text-muted);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.svg-empty-label {
+  fill: var(--text-muted);
+  font-size: 11px;
+}
+
+.svg-intensity-line {
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.svg-intensity-dot {
+  fill: var(--primary);
+  stroke: var(--card-bg);
+  stroke-width: 1.5;
+  cursor: pointer;
+}
+
+.svg-volume-bar {
+  fill: var(--send);
+  opacity: 0.85;
+  cursor: pointer;
+}
+
+.period-hard-tags,
+.session-hard-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+}
+
+.period-hard-label {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.hard-tag-summary {
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 8px;
+  color: var(--text);
+}
+
+.hard-tag-count {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Recent sessions list on Home */
+.session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.session-row {
+  width: 100%;
+  text-align: left;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.session-row:active {
+  border-color: var(--primary);
+}
+
+.session-row.unfinished {
+  border-left: 3px solid var(--primary);
+}
+
+.session-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.session-row-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.session-row-date {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-row-location {
   font-size: 0.95rem;
   font-weight: 700;
   color: var(--text);
-  padding: 12px 0;
-  cursor: pointer;
-  -webkit-user-select: none;
-  user-select: none;
 }
 
-.group-header-left {
+.session-row-meta {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.after-badge {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.after-badge.after--1 {
+  background: rgba(16, 185, 129, 0.15);
+  color: var(--success);
+}
+
+.after-badge.after-0 {
+  background: rgba(107, 114, 128, 0.2);
+  color: var(--text-muted);
+}
+
+.after-badge.after-1 {
+  background: rgba(239, 68, 68, 0.15);
+  color: var(--failure);
+}
+
+/* Stacked outcome mix bar */
+.outcome-mix {
   display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.outcome-mix-bar {
+  display: flex;
+  width: 100%;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--input-bg);
+}
+
+.outcome-mix.compact .outcome-mix-bar {
+  height: 5px;
+  border-radius: 3px;
+}
+
+.outcome-mix-seg {
+  height: 100%;
+  min-width: 2px;
+}
+
+.mix-flash {
+  background: var(--success);
+}
+
+.mix-send {
+  background: var(--send);
+}
+
+.mix-fail {
+  background: var(--failure);
+}
+
+.mix-working {
+  background: var(--work);
+}
+
+.outcome-mix-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.outcome-mix-item {
+  display: inline-flex;
   align-items: center;
+  gap: 5px;
+}
+
+.outcome-mix-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+/* Session screen: stats & details */
+.session-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.session-stats-card {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.empty-session-hint {
+  color: var(--text-muted);
+  font-size: 0.88rem;
+  text-align: center;
+  padding: 8px 0;
+}
+
+.stats-headline {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
   gap: 8px;
 }
 
-/* Outline chevron in the text colour, like the one in the attempt form's context bar */
-.group-header .group-chevron {
+.stat-metric {
+  background: var(--input-bg);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stat-value {
+  font-size: 1rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-label {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.grade-spread {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.82rem;
+}
+
+.grade-spread-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.grade-spread-activity {
+  font-weight: 700;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.grade-spread-values {
   color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 
-.group-chevron {
-  width: 16px;
-  height: 16px;
-  stroke: currentColor;
-  stroke-width: 2.5;
-  fill: none;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+/* Rating toggle pickers (Before / After) */
+.rating-picker {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  background: var(--card-bg);
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
 }
 
-.group-container.collapsed .group-chevron {
-  transform: rotate(-90deg);
+.rating-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  padding: 10px 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: center;
+  transition: all 0.15s ease;
 }
 
-/* Expands and collapses instantly; no height limit, so a session of any length is shown */
-.group-body {
+.rating-btn.active {
+  background: var(--primary);
+  color: #fff;
+}
+
+.rating-btn.active.after--1 {
+  background: var(--success);
+  color: #fff;
+}
+
+.rating-btn.active.after-0 {
+  background: var(--work);
+  color: #fff;
+}
+
+.rating-btn.active.after-1 {
+  background: var(--failure);
+  color: #fff;
+}
+
+/* Attempts list on Session screen */
+.attempts-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-bottom: 12px;
 }
 
-.group-container.collapsed .group-body {
-  display: none;
-}
-
-/* Attempt card */
 .attempt-card {
-  background: var(--input-bg);
+  width: 100%;
+  text-align: left;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
   border-radius: 10px;
   padding: 12px 14px;
-  border: none;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.attempt-card:active {
+  border-color: var(--primary);
 }
 
 .attempt-main-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
 }
 
 .attempt-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -248,6 +622,15 @@ main {
   font-size: 0.8rem;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.activity-badge {
+  background: rgba(59, 130, 246, 0.15);
+  color: var(--primary);
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
 }
 
 .field-badge {
@@ -264,6 +647,7 @@ main {
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 6px;
+  flex: none;
 }
 
 .attempt-status-success {
@@ -281,26 +665,30 @@ main {
   color: var(--work);
 }
 
-.attempt-right {
+.attempt-hard-tags {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.edit-btn {
-  background: none;
-  border: 1px solid var(--border);
-  color: var(--text-muted);
-  padding: 4px 10px;
-  border-radius: 6px;
+.hard-tag-badge {
   font-size: 0.75rem;
-  cursor: pointer;
-  transition: all 0.15s ease;
+  color: var(--text-muted);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 8px;
 }
 
-.edit-btn:active {
-  border-color: var(--primary);
-  color: var(--primary);
+/* Chevron */
+.group-chevron {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* Floating Add Button */
@@ -322,6 +710,13 @@ main {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
   cursor: pointer;
   z-index: 20;
+  transition: opacity 0.15s ease;
+}
+
+.fab.disabled,
+.fab:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .fab .icon {
@@ -371,7 +766,7 @@ main {
   max-height: 90vh;
   max-height: 90dvh;
   overflow-y: auto;
-  /* scrolling the sheet never scrolls the history behind it */
+  /* scrolling the sheet never scrolls the page behind it */
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
@@ -412,7 +807,7 @@ main {
   height: 22px;
 }
 
-/* The attempt form: the same 20px between every section (context, each field, outcome, actions) */
+/* The attempt form: the same 20px between every section */
 #attemptForm,
 .activity-fields {
   display: flex;
@@ -452,18 +847,24 @@ input[type='number']:focus {
   border-color: var(--primary);
 }
 
-/* Collapsible Location & Kind Context Section */
+/* Collapsible accordion (Session details & Attempt Kind bar) */
 .context-accordion-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  background: var(--input-bg);
+  gap: 8px;
+  background: var(--card-bg);
   border: 1px solid var(--border);
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: 10px;
   cursor: pointer;
   -webkit-user-select: none;
   user-select: none;
+}
+
+.modal-sheet .context-accordion-header {
+  background: var(--input-bg);
+  border-radius: 8px;
 }
 
 .context-summary {
@@ -479,14 +880,21 @@ input[type='number']:focus {
 .context-collapsible-body {
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  background: var(--input-bg);
+  gap: 16px;
+  background: var(--card-bg);
   border: 1px solid var(--border);
   border-top: none;
   padding: 12px;
+  border-bottom-left-radius: 10px;
+  border-bottom-right-radius: 10px;
+  margin-top: -1px;
+}
+
+.modal-sheet .context-collapsible-body {
+  background: var(--input-bg);
   border-bottom-left-radius: 8px;
   border-bottom-right-radius: 8px;
-  /* joins the context bar above it (cancels the group's 8px gap) */
+  /* joins the kind bar above it (cancels the group's 8px gap) */
   margin-top: -8px;
 }
 
@@ -510,7 +918,7 @@ input[type='number']:focus {
   border: none;
   color: var(--text-muted);
   padding: 8px 4px;
-  font-size: 0.8rem;
+  font-size: 0.85rem;
   font-weight: 600;
   border-radius: 6px;
   cursor: pointer;
@@ -550,7 +958,7 @@ input[type='number']:focus {
   pointer-events: none;
 }
 
-/* A chip row without chips takes no space (e.g. typed text that matches nothing) */
+/* A chip row without chips takes no space */
 .chips-container:empty,
 .outcome-row:empty {
   display: none;
@@ -610,6 +1018,18 @@ input[type='number']:focus {
 
 .chip-small:active {
   background: var(--primary);
+}
+
+.chip-small.hard-selected {
+  background: rgba(59, 130, 246, 0.25);
+  border-color: var(--primary);
+}
+
+.chip-small.new-hard-chip {
+  background: rgba(59, 130, 246, 0.15);
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 600;
 }
 
 .chip {
@@ -682,6 +1102,15 @@ input[type='number']:focus {
   text-align: center;
 }
 
+.delete-btn.visible {
+  display: block;
+}
+
+.delete-btn.confirming {
+  background: var(--failure);
+  color: #fff;
+}
+
 .delete-btn:active {
   background: rgba(239, 68, 68, 0.25);
 }
@@ -743,16 +1172,11 @@ input[type='number']:focus {
   color: var(--failure);
 }
 
-/* Session date in history group headers */
-.group-date {
-  font-weight: 400;
-  opacity: 0.85;
-}
-
 /* Problem mode: saved data can't be used; only the problem screen is shown */
 .problem-mode #mainContent,
 .problem-mode .fab,
-.problem-mode .menu-btn {
+.problem-mode .menu-btn,
+.problem-mode .back-btn {
   display: none;
 }
 
@@ -760,7 +1184,7 @@ input[type='number']:focus {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 16px 0;
+  padding: 16px;
 }
 
 .problem-screen h2 {
@@ -818,24 +1242,12 @@ input[type='number']:focus {
   color: #fff;
 }
 
-/* Chip with the field's current value */
 /* Chip with the field's current value. Drawn inside the chip's edge, so the scrolling row
    doesn't clip it and neighbouring chips don't cover it. */
 .chip-small.current,
 .chip.current {
   outline: 2px solid var(--text);
   outline-offset: -2px;
-}
-
-/* New-outcome chips: a dot in the category colour before the name (a CSS dot, not an emoji,
-   which differs from phone to phone) */
-.chip.new-outcome::before {
-  content: '';
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  margin-right: 8px;
-  background: currentColor;
 }
 
 /* No fields (an activity without any): take no space */

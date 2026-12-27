@@ -1,169 +1,273 @@
 import { describe, expect, it } from 'vitest';
-import type { Attempt, Outcome } from '../core/types';
+// @ts-expect-error ESM script without declarations
+import { migrateV1ToV2 } from '../../scripts/migrate-v1-to-v2.mjs';
+import type { Attempt, Session } from '../core/types';
 import {
   BackupError,
   backupFileName,
   createBackup,
+  isNewerVersion,
   parseBackup,
   validateBackup,
   versionProblem,
-  isNewerVersion,
 } from './backup';
 
-const outcomes: Outcome[] = [
-  { name: 'flash', category: 'success' },
-  { name: 'fell', category: 'failure' },
-];
 const attempt: Attempt = {
   id: 'a1',
-  loggedAt: '2026-11-01T10:00:00.000Z',
+  loggedAt: '2026-12-27T11:40:12.000Z',
   activity: 'kilter',
-  location: 'BW Ost',
   angle: '40',
   grade: 'v4',
-  outcome: 'flash',
+  outcome: 'send',
+  hard: ['crimp', 'body tension'],
 };
-const backup = (patch: Record<string, unknown> = {}) => ({
-  version: 'clog 0.1.0',
-  exportedAt: '2026-11-16T09:00:00.000Z',
-  outcomes,
+
+const session: Session = {
+  id: 's1',
+  startedAt: '2026-12-27T10:50:00.000Z',
+  location: 'BW Ost',
+  before: 0,
+  after: 1,
   attempts: [attempt],
+};
+
+const backup = (patch: Record<string, unknown> = {}) => ({
+  version: 'clog 0.2.0',
+  exportedAt: '2026-12-27T22:30:00.000Z',
+  sessions: [session],
   ...patch,
 });
-const problemsWith = (a: Record<string, unknown>) =>
-  validateBackup(backup({ attempts: [{ ...attempt, ...a }] }));
+
+const problemsWithAttempt = (a: Record<string, unknown>) =>
+  validateBackup(backup({ sessions: [{ ...session, attempts: [{ ...attempt, ...a }] }] }));
+
+const problemsWithSession = (s: Record<string, unknown>) =>
+  validateBackup(backup({ sessions: [{ ...session, ...s }] }));
 
 describe('createBackup / parseBackup', () => {
-  it('writes a versioned backup with outcomes sorted by name', () => {
-    const now = new Date('2026-11-16T09:00:00Z');
-    expect(createBackup([attempt], [...outcomes].reverse(), now)).toEqual({
-      version: 'clog 0.1.0',
-      exportedAt: '2026-11-16T09:00:00.000Z',
-      outcomes: [outcomes[1], outcomes[0]],
-      attempts: [attempt],
+  it('writes a versioned clog 0.2.0 backup', () => {
+    const now = new Date('2026-12-27T22:30:00Z');
+    expect(createBackup([session], now)).toEqual({
+      version: 'clog 0.2.0',
+      exportedAt: '2026-12-27T22:30:00.000Z',
+      sessions: [session],
     });
   });
 
-  it('round-trips, returning attempts oldest first', () => {
-    const later = { ...attempt, id: 'a2', loggedAt: '2026-11-02T10:00:00.000Z' };
-    const parsed = parseBackup(JSON.stringify(createBackup([later, attempt], outcomes)));
-    expect(parsed.attempts).toEqual([attempt, later]);
-    expect(parsed.outcomes).toEqual([outcomes[1], outcomes[0]]);
+  it('round-trips, returning sessions and attempts oldest first', () => {
+    const aEarlier = { ...attempt, id: 'a0', loggedAt: '2026-12-27T11:00:00.000Z' };
+    const sEarlier = { ...session, id: 's0', startedAt: '2026-12-26T10:00:00.000Z', attempts: [] };
+    const sLater = { ...session, attempts: [attempt, aEarlier] };
+    const parsed = parseBackup(JSON.stringify(createBackup([sLater, sEarlier])));
+    expect(parsed.sessions.map((s) => s.id)).toEqual(['s0', 's1']);
+    expect(parsed.sessions[1].attempts.map((a) => a.id)).toEqual(['a0', 'a1']);
   });
 
   it('throws on invalid JSON, and a BackupError listing problems', () => {
     expect(() => parseBackup('not json')).toThrow(SyntaxError);
     const text = JSON.stringify(
-      backup({ attempts: [{ ...attempt, outcome: 'x', activity: 'y' }] }),
+      backup({
+        sessions: [{ ...session, attempts: [{ ...attempt, outcome: 'flashh', activity: 'ice' }] }],
+      }),
     );
     expect(() => parseBackup(text)).toThrow(BackupError);
     try {
       parseBackup(text);
     } catch (err) {
       expect((err as BackupError).problems).toHaveLength(2);
-      expect((err as Error).message).toMatch(/^Import refused: 2 problems\n {2}attempt #1/);
+      expect((err as Error).message).toMatch(
+        /^Import refused: 2 problems\n {2}session #1, attempt #1/,
+      );
     }
   });
 });
 
-describe('versionProblem', () => {
-  it('accepts the same 0.1 with a patch up to ours', () => {
-    expect(versionProblem('clog 0.1.0')).toBeNull();
-  });
-  it('refuses legacy, newer and older versions', () => {
-    expect(versionProblem('1.2.0')).toMatch(/not a clog backup version.*convert/);
-    expect(versionProblem(undefined)).toMatch(/not a clog backup version/);
-    expect(versionProblem('clog 0.1.1')).toMatch(/newer than this app/);
-    expect(versionProblem('clog 0.2.0')).toMatch(/newer/);
+describe('versionProblem / isNewerVersion', () => {
+  it('accepts clog 0.2.0 and refuses older, newer, and legacy versions', () => {
+    expect(versionProblem('clog 0.2.0')).toBeNull();
+    expect(versionProblem('clog 0.1.0')).toMatch(/older than this app/);
+    expect(versionProblem('clog 0.2.1')).toMatch(/newer than this app/);
+    expect(versionProblem('clog 0.3.0')).toMatch(/newer/);
     expect(versionProblem('clog 1.0.0')).toMatch(/newer/);
-    expect(versionProblem('clog 0.0.9')).toMatch(/older than this app/);
-  });
-});
+    expect(versionProblem('1.2.0')).toMatch(/not a clog backup version/);
+    expect(versionProblem(undefined)).toMatch(/not a clog backup version/);
 
-describe('isNewerVersion', () => {
-  it('is true only for clog versions above ours', () => {
-    expect(isNewerVersion('clog 0.1.1')).toBe(true);
-    expect(isNewerVersion('clog 0.2.0')).toBe(true);
-    expect(isNewerVersion('clog 1.0.0')).toBe(true);
+    expect(isNewerVersion('clog 0.2.1')).toBe(true);
+    expect(isNewerVersion('clog 0.3.0')).toBe(true);
+    expect(isNewerVersion('clog 0.2.0')).toBe(false);
     expect(isNewerVersion('clog 0.1.0')).toBe(false);
-    expect(isNewerVersion('clog 0.0.9')).toBe(false);
     expect(isNewerVersion('9.9.9')).toBe(false);
-    expect(isNewerVersion(undefined)).toBe(false);
   });
 });
 
 describe('validateBackup', () => {
-  it('accepts a valid backup', () => {
+  it('accepts a valid backup and an empty sessions list', () => {
     expect(validateBackup(backup())).toEqual([]);
+    expect(validateBackup(backup({ sessions: [] }))).toEqual([]);
   });
 
-  it('refuses non-objects and legacy shapes', () => {
-    expect(validateBackup([attempt])).toEqual([
+  it('refuses non-objects, non-array sessions, and legacy shapes', () => {
+    expect(validateBackup([session])).toEqual([
       'the file is not a clog backup (expected a JSON object)',
     ]);
-    expect(validateBackup(backup({ version: '1.2.0' }))).toHaveLength(1);
+    expect(validateBackup(backup({ sessions: 'none' }))).toEqual(['"sessions" must be a list']);
+    expect(validateBackup(backup({ version: 'clog 0.1.0' }))).toHaveLength(1);
   });
 
-  it('checks outcomes: normalised, unique, known category', () => {
-    expect(
-      validateBackup(backup({ outcomes: [...outcomes, { name: 'Flash ', category: 'x' }] })),
-    ).toEqual([
-      'outcome #3: name "Flash " is not normalised (expected "flash")',
-      'outcome #3 "Flash ": category must be one of success, failure, work (got "x")',
+  it('validates session structure: id, startedAt, location, before/after, unknown keys', () => {
+    expect(problemsWithSession({ location: '' })).toEqual([
+      'session #1 (id s1…): missing location',
     ]);
-    expect(validateBackup(backup({ outcomes: [...outcomes, outcomes[0]] }))).toEqual([
-      'outcome #3: "flash" is defined twice',
+    expect(problemsWithSession({ location: ' BW  Ost' })).toEqual([
+      'session #1 (id s1…): location " BW  Ost" is not cleaned (extra spaces?)',
     ]);
-    expect(validateBackup(backup({ outcomes: 'none' }))).toContain('"outcomes" must be a list');
-  });
-
-  it('checks the fixed fields of attempts', () => {
-    expect(problemsWith({ location: '' })).toEqual(['attempt #1 (id a1…): missing location']);
-    expect(problemsWith({ activity: 'ice' })).toEqual([
-      'attempt #1 (id a1…): unknown activity "ice"',
+    expect(problemsWithSession({ startedAt: 'nope' })).toEqual([
+      'session #1 (id s1…): startedAt "nope" is not a valid time',
     ]);
-    expect(problemsWith({ outcome: 'sent' })).toEqual([
-      'attempt #1 (id a1…): outcome "sent" is not defined',
+    expect(problemsWithSession({ before: 2 })).toEqual([
+      'session #1 (id s1…): before must be -1, 0, or 1 (got 2)',
     ]);
-    expect(problemsWith({ loggedAt: 'yesterday' })).toEqual([
-      'attempt #1 (id a1…): loggedAt "yesterday" is not a valid time',
+    expect(problemsWithSession({ after: 'hard' })).toEqual([
+      'session #1 (id s1…): after must be -1, 0, or 1 (got "hard")',
+    ]);
+    expect(problemsWithSession({ extra: true })).toEqual([
+      'session #1 (id s1…): unknown field "extra"',
     ]);
   });
 
-  it('checks values: text, cleaned, known fields', () => {
-    expect(problemsWith({ angle: 40 })).toEqual([
-      'attempt #1 (id a1…): angle must be text (got 40)',
+  it('validates attempt fields, fixed per-activity outcomes, and hard tags', () => {
+    expect(problemsWithAttempt({ activity: 'ice' })).toEqual([
+      'session #1, attempt #1 (id a1…): unknown activity "ice"',
     ]);
-    expect(problemsWith({ location: ' BW  Ost' })).toEqual([
-      'attempt #1 (id a1…): location " BW  Ost" is not cleaned (extra spaces?)',
+    expect(problemsWithAttempt({ outcome: 'flashh' })).toEqual([
+      'session #1, attempt #1 (id a1…): outcome "flashh" is not valid',
     ]);
-    expect(problemsWith({ kind: 'bouldering' })).toEqual([
-      'attempt #1 (id a1…): unknown field "kind"',
+    // onsight is only valid on route
+    expect(problemsWithAttempt({ activity: 'boulder', outcome: 'onsight' })).toEqual([
+      'session #1, attempt #1 (id a1…): outcome "onsight" is not valid',
+    ]);
+    expect(problemsWithAttempt({ activity: 'route', outcome: 'onsight' })).toEqual([]);
+    expect(problemsWithAttempt({ angle: 40 })).toEqual([
+      'session #1, attempt #1 (id a1…): angle must be text (got 40)',
+    ]);
+    expect(problemsWithAttempt({ grade: ' 6a ' })).toEqual([
+      'session #1, attempt #1 (id a1…): grade " 6a " is not cleaned (extra spaces?)',
+    ]);
+    expect(problemsWithAttempt({ location: 'BW Ost' })).toEqual([
+      'session #1, attempt #1 (id a1…): unknown field "location"',
+    ]);
+    expect(problemsWithAttempt({ hard: [] })).toEqual([
+      'session #1, attempt #1 (id a1…): hard must not be empty (omit when empty)',
+    ]);
+    expect(problemsWithAttempt({ hard: ['Crimp'] })).toEqual([
+      'session #1, attempt #1 (id a1…): hard tag "Crimp" is not normalised (expected "crimp")',
+    ]);
+    expect(problemsWithAttempt({ hard: ['crimp', 'crimp'] })).toEqual([
+      'session #1, attempt #1 (id a1…): duplicate hard tag "crimp"',
     ]);
   });
 
-  it('allows case differences in values and fields not listed for the activity', () => {
-    expect(problemsWith({ location: 'bw ost', grade: '6A' })).toEqual([]);
-    expect(problemsWith({ activity: 'boulder' })).toEqual([]); // has an angle, still valid
+  it('refuses duplicate session ids and duplicate attempt ids across sessions', () => {
+    const s2 = { ...session, id: 's2', attempts: [{ ...attempt }] };
+    expect(validateBackup(backup({ sessions: [session, { ...session, attempts: [] }] }))).toEqual([
+      'session #2 (id s1…): duplicate id',
+    ]);
+    expect(validateBackup(backup({ sessions: [session, s2] }))).toEqual([
+      'session #2, attempt #1 (id a1…): duplicate id',
+    ]);
   });
+});
 
-  it('refuses duplicate ids and reports every problem', () => {
-    expect(validateBackup(backup({ attempts: [attempt, attempt] }))).toEqual([
-      'attempt #2 (id a1…): duplicate id',
+describe('migrateV1ToV2 script', () => {
+  it('groups consecutive same-day/same-location attempts and produces a valid clog 0.2.0 backup', () => {
+    const v1 = {
+      version: 'clog 0.1.0',
+      exportedAt: '2026-12-27T18:00:00.000Z',
+      outcomes: [
+        { name: 'onsight', category: 'success' },
+        { name: 'flash', category: 'success' },
+        { name: 'send', category: 'success' },
+        { name: 'bailed off', category: 'work' },
+        { name: 'working', category: 'work' },
+        { name: 'crimp', category: 'failure' },
+        { name: 'swung off', category: 'failure' },
+      ],
+      attempts: [
+        {
+          id: 'a1',
+          loggedAt: '2026-12-20T10:00:00.000Z',
+          activity: 'boulder',
+          location: 'BW Ost',
+          grade: '5',
+          outcome: 'flash',
+        },
+        {
+          id: 'a2',
+          loggedAt: '2026-12-20T10:20:00.000Z',
+          activity: 'kilter',
+          location: 'BW Ost',
+          angle: '40',
+          grade: 'v5',
+          outcome: 'crimp',
+        },
+        {
+          id: 'a3',
+          loggedAt: '2026-12-20T10:40:00.000Z',
+          activity: 'boulder',
+          location: 'BW Ost',
+          grade: '6',
+          outcome: 'bailed off',
+        },
+        {
+          id: 'a4',
+          loggedAt: '2026-12-21T09:00:00.000Z',
+          activity: 'route',
+          location: 'BW Ost',
+          grade: '6+',
+          outcome: 'onsight',
+        },
+      ],
+    };
+
+    const v2 = migrateV1ToV2(v1, new Date('2026-12-27T20:00:00.000Z'));
+    expect(validateBackup(v2)).toEqual([]);
+    expect(v2.version).toBe('clog 0.2.0');
+    expect(v2.sessions).toHaveLength(2);
+    expect(v2.sessions[0].location).toBe('BW Ost');
+    expect(v2.sessions[0].startedAt).toBe('2026-12-20T10:00:00.000Z');
+    expect('before' in v2.sessions[0]).toBe(false);
+    expect('after' in v2.sessions[0]).toBe(false);
+    expect(v2.sessions[0].attempts).toEqual([
+      {
+        id: 'a1',
+        loggedAt: '2026-12-20T10:00:00.000Z',
+        activity: 'boulder',
+        grade: '5',
+        outcome: 'flash',
+      },
+      {
+        id: 'a2',
+        loggedAt: '2026-12-20T10:20:00.000Z',
+        activity: 'kilter',
+        angle: '40',
+        grade: 'v5',
+        outcome: 'fail',
+        hard: ['crimp'],
+      },
+      {
+        id: 'a3',
+        loggedAt: '2026-12-20T10:40:00.000Z',
+        activity: 'boulder',
+        grade: '6',
+        outcome: 'working',
+      },
     ]);
-    expect(validateBackup(backup({ attempts: [{}, 5] }))).toEqual([
-      'attempt #1: missing id',
-      'attempt #1: missing loggedAt',
-      'attempt #1: missing activity',
-      'attempt #1: missing location',
-      'attempt #1: missing outcome',
-      'attempt #2: not an object',
-    ]);
+    expect(v2.sessions[1].attempts[0].outcome).toBe('onsight');
   });
 });
 
 describe('backupFileName', () => {
   it('uses the UTC date', () => {
-    expect(backupFileName(new Date('2026-11-15T23:30:00Z'))).toBe('clog_backup_2026-11-15.json');
+    expect(backupFileName(new Date('2026-12-27T23:30:00Z'))).toBe('clog_backup_2026-12-27.json');
   });
 });

@@ -1,104 +1,129 @@
 import { expect, test, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
-/** A made-up backup: 3 sessions (boulder, kilter, route), 8 outcomes. Not real data. */
+/** A made-up clog 0.2.0 backup: 3 sessions (boulder, mixed boulder+kilter, route). Not real data. */
 const BACKUP = fileURLToPath(new URL('./fixtures/backup.json', import.meta.url));
 
 async function importBackup(page: Page) {
-  page.on('dialog', (dialog) => dialog.accept()); // the menu still confirms with alert/confirm
+  page.on('dialog', (dialog) => dialog.accept());
   await page.locator('#openMenuBtn').click();
   await page.locator('#importFileInput').setInputFiles(BACKUP);
-  await expect(page.locator('.group-container')).toHaveCount(3);
+  await expect(page.locator('.session-row')).toHaveCount(3);
 }
 
-test('starts empty, logs a first attempt, and keeps it after a reload', async ({ page }) => {
+test('starts empty, starts a session, logs an attempt with hard tag, and smart-launches back into it on reload', async ({
+  page,
+}) => {
   await page.goto('');
   await expect(page.locator('.empty-state')).toBeVisible();
   await expect(page.locator('#problemScreen')).toBeHidden();
 
+  // Tap + (New session) -> opens Session screen in draft mode with details expanded
+  await page.locator('#newSessionBtn').click();
+  await expect(page.locator('#sessionScreen')).toBeVisible();
+  await expect(page.locator('#newAttemptBtn')).toBeDisabled();
+
+  await page.locator('#sessionLocationInput').fill('Demo Gym');
+  await expect(page.locator('#newAttemptBtn')).toBeEnabled();
+
+  // Tap + (New attempt) -> opens AttemptSheet from the top
   await page.locator('#newAttemptBtn').click();
   const sheet = page.locator('#attemptSheet .modal-sheet');
   await expect(sheet).toBeVisible();
-  await page.locator('#locationInput').fill('Demo Gym');
   await page.locator('#field-grade').fill('6a');
-  await page.locator('#outcomeInput').fill('Flash');
-  await page.locator('#newOutcomeChips .chip', { hasText: 'flash' }).first().click();
+  await page.locator('#hardInput').fill('Crimp');
+  await page.locator('#newHardChips .new-hard-chip').click();
+  await page.locator('#outcomeChips .chip', { hasText: 'send' }).click();
 
-  // closed (a closed sheet slides off screen and turns transparent; it stays in the page)
   await expect(page.locator('#attemptSheet')).not.toHaveClass(/active/);
   await expect(page.locator('.attempt-card')).toHaveCount(1);
   await expect(page.locator('.attempt-card')).toContainText('6a');
+  await expect(page.locator('.attempt-card')).toContainText('crimp');
+
+  // Smart launch: reloading while the session is active reopens directly on Session screen
   await page.reload();
-  await expect(page.locator('.attempt-card')).toContainText('flash');
+  await expect(page.locator('#sessionScreen')).toBeVisible();
+  await expect(page.locator('.attempt-card')).toContainText('send');
 });
 
 test('two windows (the installed app and a tab) keep each other’s attempts', async ({
   context,
 }) => {
-  async function logAttempt(page: Page, grade: string) {
-    await page.locator('#newAttemptBtn').click();
-    // the location is prefilled (and its section collapsed) after the first attempt
-    if (await page.locator('#locationInput').isVisible()) {
-      await page.locator('#locationInput').fill('Demo Gym');
-    }
-    await page.locator('#field-grade').fill(grade);
-    await page.locator('#outcomeInput').fill('flash');
-    // a new-outcome chip the first time, then the outcome the other window created
-    const chips = '#outcomeChips .chip, #newOutcomeChips .chip';
-    await page
-      .locator(chips, { hasText: /^flash$/ })
-      .first()
-      .click();
-    await expect(page.locator('#attemptSheet')).not.toHaveClass(/active/);
-  }
   const app = await context.newPage();
   await app.goto('');
+  await app.locator('#newSessionBtn').click();
+  await app.locator('#sessionLocationInput').fill('Demo Gym');
+
   const tab = await context.newPage();
-  await tab.goto('');
+  await tab.goto(''); // smart-launches into the active Demo Gym session
+  await expect(tab.locator('#sessionScreen')).toBeVisible();
+
+  async function logAttempt(page: Page, grade: string) {
+    await page.locator('#newAttemptBtn').click();
+    await page.locator('#field-grade').fill(grade);
+    await page.locator('#outcomeChips .chip', { hasText: /^flash$/ }).click();
+    await expect(page.locator('#attemptSheet')).not.toHaveClass(/active/);
+  }
+
   await logAttempt(app, '6a');
-  await expect(tab.locator('.attempt-card')).toHaveCount(1); // shown without a reload
+  await expect(tab.locator('.attempt-card')).toHaveCount(1);
   await logAttempt(tab, '6b');
   await expect(app.locator('.attempt-card')).toHaveCount(2);
   await app.reload();
   await expect(app.locator('.attempt-card')).toHaveCount(2);
 });
 
-test('imports a backup: sessions newest first, only the newest expanded', async ({ page }) => {
+test('imports a backup: Home shows period graph & newest-first sessions, mixed session shows activity badges', async ({
+  page,
+}) => {
   await page.goto('');
   await importBackup(page);
-  const headers = page.locator('.group-header');
-  await expect(headers.first()).toHaveText(/^\w{3} \d+ • route • Crag Hall$/);
-  await expect(page.locator('.group-container').first().locator('.attempt-card')).toHaveCount(3);
-  // collapsed groups build no cards
-  await expect(page.locator('.attempt-card')).toHaveCount(3);
-  await headers.nth(1).click();
-  await expect(page.locator('.attempt-card')).toHaveCount(7);
+
+  // Periodization graph and newest-first sessions on Home
+  await expect(page.locator('#periodGraphSvg')).toBeVisible();
+  const rows = page.locator('.session-row');
+  await expect(rows.nth(0)).toContainText('Crag Hall');
+  await expect(rows.nth(0)).toContainText('easy');
+  await expect(rows.nth(1)).toContainText('Home Wall');
+  await expect(rows.nth(2)).toContainText('Demo Gym');
+
+  // Open mixed boulder+kilter session (Home Wall)
+  await rows.nth(1).click();
+  await expect(page.locator('#sessionScreen')).toBeVisible();
+  await expect(page.locator('.attempt-card')).toHaveCount(4);
+  await expect(page.locator('.activity-badge')).toHaveCount(4);
+
+  // Back to Home and open single-activity session (Demo Gym): no activity badges
+  await page.locator('#backToHomeBtn').click();
+  await rows.nth(2).click();
+  await expect(page.locator('.attempt-card')).toHaveCount(6);
+  await expect(page.locator('.activity-badge')).toHaveCount(0);
 });
 
 test('layout on a phone: sheet at the top, one-line chip rows that scroll', async ({ page }) => {
   await page.goto('');
   await importBackup(page);
+  // Open Demo Gym (has 8 distinct hard tags across its attempts)
+  await page.locator('.session-row').nth(2).click();
   await page.locator('#newAttemptBtn').click();
-  // the keyboard's action key is "Done" in every input
+
   for (const input of await page.locator('#attemptSheet input[type="text"]').all()) {
     await expect(input).toHaveJSProperty('enterKeyHint', 'done');
   }
   const box = await page.locator('#attemptSheet .modal-sheet').boundingBox();
   expect(box!.y).toBeLessThan(10); // opens from the top
 
-  const row = page.locator('#outcomeChips');
-  await expect(row.locator('.chip')).toHaveCount(8);
-  // all chips on one line, and more than fit: the row scrolls and fades on the right
+  const row = page.locator('#hardChips');
+  await expect(row.locator('.chip-small')).toHaveCount(8);
   const tops = await row
-    .locator('.chip')
+    .locator('.chip-small')
     .evaluateAll((chips) => chips.map((c) => (c as HTMLElement).offsetTop));
   expect(new Set(tops).size).toBe(1);
   const widths = await row.evaluate((r) => ({ scroll: r.scrollWidth, client: r.clientWidth }));
   expect(widths.scroll).toBeGreaterThan(widths.client);
   await expect(row).toHaveClass(/scroll-fade-right/);
 
-  // chips are big enough to tap
-  const chip = await row.locator('.chip').first().boundingBox();
+  const chip = await page.locator('#outcomeChips .chip').first().boundingBox();
   expect(chip!.height).toBeGreaterThanOrEqual(48);
   expect(chip!.width).toBeGreaterThanOrEqual(64);
 });
@@ -108,28 +133,29 @@ test('same layout on every phone width (iPhone SE to Pro Max, Pixel 8a/9a)', asy
   await importBackup(page);
   for (const width of [375, 393, 412, 440]) {
     await page.setViewportSize({ width, height: 860 });
-    // full width, nothing sticks out sideways
+    // Home screen: full width, nothing sticks out sideways
     const app = await page.locator('.app-container').boundingBox();
     expect(app!.width, `${width}px`).toBe(width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    // the + button keeps the same 20px corner gap
-    const fab = await page.locator('#newAttemptBtn').boundingBox();
-    expect(width - (fab!.x + fab!.width), `${width}px`).toBeCloseTo(20, 0);
+    const homeFab = await page.locator('#newSessionBtn').boundingBox();
+    expect(width - (homeFab!.x + homeFab!.width), `${width}px`).toBeCloseTo(20, 0);
 
+    // Session screen + Attempt sheet
+    await page.locator('.session-row').first().click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await page.locator('#newAttemptBtn').click();
     const sheet = await page.locator('#attemptSheet .modal-sheet').boundingBox();
     expect(sheet!.width, `${width}px`).toBe(width);
-    // 16px text or more: iPhone zooms into inputs with smaller text
     for (const input of await page.locator('#attemptSheet input[type="text"]').all()) {
       const size = await input.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
       expect(size).toBeGreaterThanOrEqual(16);
     }
     await page.locator('#closeAttemptSheetBtn').click();
+    await page.locator('#backToHomeBtn').click();
   }
 });
 
 test('every app icon in the manifest and the page head loads', async ({ page, request }) => {
-  // The icons are generated from public/icon.svg during the build (vite.config.ts).
   await page.goto('');
   const manifestHref = await page.locator('link[rel="manifest"]').getAttribute('href');
   const manifestUrl = new URL(manifestHref!, page.url());
@@ -175,7 +201,7 @@ test('unusable saved data shows only the problem screen; Start fresh needs two t
   await expect(page.locator('#problemScreen')).toBeVisible();
   await expect(page.locator('#problemList')).toContainText('not valid JSON');
   await expect(page.locator('#mainContent')).toBeHidden();
-  await expect(page.locator('#newAttemptBtn')).toBeHidden();
+  await expect(page.locator('#newSessionBtn')).toBeHidden();
 
   const startFresh = page.locator('#startFreshBtn');
   await startFresh.click();

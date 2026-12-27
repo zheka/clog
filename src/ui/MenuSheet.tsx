@@ -1,5 +1,6 @@
 import { effect, signal } from '@preact/signals';
 import { useRef } from 'preact/hooks';
+import type { Session } from '../core/types';
 import { backupFileName, createBackup, parseBackup } from '../data/backup';
 import { savedSize, SIZE_WARNING_CHARS } from '../data/storage';
 import type { UpdateStatus, Updates } from '../pwa';
@@ -15,11 +16,16 @@ const UPDATE_TEXT: Record<UpdateStatus, string> = {
   offline: "couldn't check (offline?) · tap to retry",
 };
 
+const countAttempts = (sessions: readonly Session[]) =>
+  sessions.reduce((sum, s) => sum + s.attempts.length, 0);
+
+const plural = (n: number, word: string) => (n === 1 ? word : `${word}s`);
+
 /**
  * The "Data & Backup" sheet: JSON export and import, the app version with updates, and the size
  * of the saved data.
  */
-export function createMenuSheet(store: Store, updates: Updates) {
+export function createMenuSheet(store: Store, updates: Updates, onImported?: () => void) {
   const open = signal(false);
   // The problem screen replaces the app: the menu must not come back after starting fresh.
   effect(() => {
@@ -33,12 +39,12 @@ export function createMenuSheet(store: Store, updates: Updates) {
     function exportBackup() {
       // Export what is saved now, including what another window saved since.
       if (!reported(store.refresh(), "Couldn't export")) return;
-      const { attempts, outcomes } = store.state.peek();
-      if (attempts.length === 0) {
-        alert('No attempts to export.');
+      const { sessions } = store.state.peek();
+      if (sessions.length === 0) {
+        alert('No sessions to export.');
         return;
       }
-      const json = JSON.stringify(createBackup(attempts, outcomes), null, 2);
+      const json = JSON.stringify(createBackup(sessions), null, 2);
       downloadFile(backupFileName(), json, 'application/json;charset=utf-8;');
       close();
     }
@@ -53,18 +59,24 @@ export function createMenuSheet(store: Store, updates: Updates) {
       }
       // Count (and later replace) what is saved now, including what another window saved since.
       if (!reported(store.refresh(), "Couldn't import the backup")) return;
-      const existing = store.state.peek().attempts.length;
+      const existing = store.state.peek().sessions;
+      const existingAttempts = countAttempts(existing);
+      const nextSessions = backup.sessions.length;
+      const nextAttempts = countAttempts(backup.sessions);
       if (
-        existing > 0 &&
+        existing.length > 0 &&
         !confirm(
-          `Importing this backup will completely REPLACE your existing ${existing} local attempts with the ${backup.attempts.length} attempts from the file.\n\nProceed?`,
+          `Importing this backup will completely REPLACE your existing ${existing.length} local ${plural(existing.length, 'session')} (${existingAttempts} ${plural(existingAttempts, 'attempt')}) with the ${nextSessions} ${plural(nextSessions, 'session')} (${nextAttempts} ${plural(nextAttempts, 'attempt')}) from the file.\n\nProceed?`,
         )
       ) {
         return;
       }
       if (!reported(store.replaceAll(backup), "Couldn't import the backup")) return;
       close();
-      alert(`Successfully imported ${backup.attempts.length} attempts.`);
+      onImported?.();
+      alert(
+        `Successfully imported ${nextSessions} ${plural(nextSessions, 'session')} (${nextAttempts} ${plural(nextAttempts, 'attempt')}).`,
+      );
     }
 
     async function onFileChosen() {
@@ -100,14 +112,14 @@ export function createMenuSheet(store: Store, updates: Updates) {
             <MenuAction
               id="exportJsonBtn"
               title="Export Backup (JSON)"
-              sub="Download versioned file with all attempts"
+              sub="Download versioned file with all sessions"
               icon="↑"
               onClick={exportBackup}
             />
             <MenuAction
               id="importJsonBtn"
               title="Import Backup (JSON)"
-              sub="Restore attempts from a backup file"
+              sub="Restore sessions from a backup file"
               icon="↓"
               onClick={() => fileInput.current?.click()}
             />

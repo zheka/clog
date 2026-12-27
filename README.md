@@ -1,6 +1,6 @@
 # clog
 
-Climbing LOGger — a small offline-first web app for logging climbing attempts.
+Climbing LOGger — a small offline-first web app for logging climbing sessions and attempts.
 Data lives in the browser's `localStorage`; use the menu to export/import JSON backups.
 
 Live: https://zheka.github.io/clog/
@@ -28,33 +28,40 @@ src/
   main.tsx            startup: create the store and views, render the App
   store.ts            saved data: state and status (signals), the only functions that change
                       it (they return a Result, never throw), and keeping windows in step
-  config.ts           what the app offers: activities and their fields (edit here)
+  config.ts           what the app offers: activities, fields, fixed outcomes, constants
   core/               pure logic, no DOM or storage
-    types.ts            Attempt, Outcome, Kind, Category
-    attempt.ts          create and update attempts
+    types.ts            Session, Attempt, Outcome, Rating, Category
+    attempt.ts          create and update attempts, normalise "what was hard" tags
+    sessions.ts         create/update sessions, active-session detection, date formatting
+    stats.ts            on-the-fly stats: duration, weighted volume, % hard, outcome mix,
+                        per-activity grade spread, period timeline & top hard tags
     text.ts             cleaning and normalising typed text
-    outcomes.ts         outcome categories
-    suggestions.ts      location/grade suggestions, quick-pick outcomes
-    sessions.ts         grouping attempts into sessions
+    suggestions.ts      recency chip suggestions for locations, activity fields, and hard tags
   data/
     storage.ts          where the saved text lives (localStorage), parsing and checking it
-    backup.ts           JSON backup format "clog 0.1.0" (export, strict import)
+    backup.ts           JSON backup format "clog 0.2.0" (export, strict import)
   ui/                 Preact components
-    App.tsx             the page: header, problem screen, history, + button, sheets
-    HistoryView.tsx     the attempt list, grouped into sessions
+    App.tsx             navigation (smart launch), header, problem screen, Home/Session, sheets
+    HomeScreen.tsx      periodization graph card + flat newest-first recent sessions list
+    PeriodGraph.tsx     aligned Intensity (% hard) & Volume inline-SVG timeline (4w/8w/all)
+    SessionScreen.tsx   collapsible session details, live session stats, attempts list
+    OutcomeMixBar.tsx   stacked outcome mix bar (onsight/flash | send | fail | working)
     attemptForm.ts      the attempt form's state (signals) and actions, no markup
-    AttemptSheet.tsx    new/edit attempt sheet (context, activity fields, outcome, delete)
-    TextField.tsx       a required text field with its chip row
-    OutcomeField.tsx    outcome input, outcome chips and new-outcome chips
+    AttemptSheet.tsx    new/edit attempt sheet (Kind bar, fields, hard tags, outcomes, delete)
+    TextField.tsx       a required activity field with its chip row
+    HardTagsField.tsx   optional multi-select "what was hard" chips + "+ <name>"
+    OutcomeField.tsx    fixed per-activity 1-tap outcome chips
     ChipRow.tsx         one-line chip row that scrolls sideways, with edge fades
     DoneInput.tsx       text input whose keyboard key is "Done"
-    MenuSheet.tsx       backup menu and app version
+    MenuSheet.tsx       backup menu, app version, and saved data size
     ProblemScreen.tsx   shown instead of the app when saved data can't be used
     TwoTapButton.tsx    two-tap confirmation inside a button
-    Chevron.tsx, dom.ts small shared pieces
+    Chevron.tsx, Icon.tsx, dom.ts   small shared pieces
   style.css
   ui/*.test.ts        UI tests per screen: the whole app in jsdom (helpers in ui/test-app.ts)
   **/*.test.ts        unit tests next to the code they test
+scripts/
+  migrate-v1-to-v2.mjs  one-time converter from clog 0.1.x backups to clog 0.2.0
 e2e/                  end-to-end tests (Playwright) and a made-up backup fixture
 ```
 
@@ -64,6 +71,15 @@ See [docs/design.md](docs/design.md) for how the app works and
 Data flows one way: UI event → store action → new state → saved → views that read it update.
 A store action returns a `Result`; the UI turns a failure into a popup in one place
 (`reported` in `ui/dom.ts`).
+
+## Migrating a `clog 0.1.x` backup
+
+`clog 0.2.0` is strict and does not keep legacy migration code in the app. Convert an existing
+`0.1.x` backup file once before importing:
+
+```bash
+node scripts/migrate-v1-to-v2.mjs path/to/clog_backup_v1.json path/to/clog_backup_v2.json
+```
 
 ## Installing on a phone
 
