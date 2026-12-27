@@ -33,7 +33,7 @@ describe('Home screen', () => {
     expect($<HTMLButtonElement>('newAttemptBtn').disabled).toBe(false);
   });
 
-  it('shows periodization graph with 4w/8w/all toggle, top hard tags, and flat newest-first sessions', async () => {
+  it('shows periodization graph with 4w/8w/all toggle, top tags, and flat newest-first sessions', async () => {
     const oldSess = session({
       id: 's-old',
       startedAt: '2026-10-28T10:00:00Z',
@@ -44,7 +44,7 @@ describe('Home screen', () => {
           id: 'a-old',
           loggedAt: '2026-10-28T10:20:00Z',
           outcome: 'fail',
-          hard: ['pumped'],
+          tags: ['pumped'],
         }),
       ],
     });
@@ -55,7 +55,7 @@ describe('Home screen', () => {
       after: 1,
       attempts: [
         attempt({ id: 'a1', loggedAt: '2026-12-26T10:10:00Z', outcome: 'flash' }),
-        attempt({ id: 'a2', loggedAt: '2026-12-26T10:30:00Z', outcome: 'fail', hard: ['crimp'] }),
+        attempt({ id: 'a2', loggedAt: '2026-12-26T10:30:00Z', outcome: 'fail', tags: ['crimp'] }),
       ],
     });
     const unfinishedSess = session({
@@ -70,7 +70,7 @@ describe('Home screen', () => {
           angle: '40',
           grade: 'v5',
           outcome: 'send',
-          hard: ['crimp'],
+          tags: ['crimp'],
         }),
       ],
     });
@@ -87,15 +87,15 @@ describe('Home screen', () => {
     expect(rows[2].querySelector('.after-badge')!.textContent).toBe('easy');
 
     // Graph defaults to 4w (excludes Oct 28 session)
-    expect(document.querySelectorAll('.svg-intensity-dot')).toHaveLength(2);
-    expect(document.querySelectorAll('.svg-volume-bar')).toHaveLength(2);
-    expect($('periodHardTags').textContent).toContain('crimp 2');
-    expect($('periodHardTags').textContent).not.toContain('pumped');
+    expect(document.querySelectorAll('.svg-difficulty-dot')).toHaveLength(2);
+    expect(document.querySelectorAll('.svg-load-bar')).toHaveLength(2);
+    expect($('periodTags').textContent).toContain('crimp 2');
+    expect($('periodTags').textContent).not.toContain('pumped');
 
     // Switching to `all` includes Oct 28
     q('[data-range="all"]').click();
-    expect(document.querySelectorAll('.svg-intensity-dot')).toHaveLength(3);
-    expect($('periodHardTags').textContent).toContain('pumped 1');
+    expect(document.querySelectorAll('.svg-difficulty-dot')).toHaveLength(3);
+    expect($('periodTags').textContent).toContain('pumped 1');
   });
 
   it('prefills new session location from previous session and opens Session screen expanded', async () => {

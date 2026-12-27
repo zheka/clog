@@ -19,7 +19,7 @@ const attempt: Attempt = {
   angle: '40',
   grade: 'v4',
   outcome: 'send',
-  hard: ['crimp', 'body tension'],
+  tags: ['crimp', 'body tension'],
 };
 
 const session: Session = {
@@ -135,7 +135,7 @@ describe('validateBackup', () => {
     ]);
   });
 
-  it('validates attempt fields, fixed per-activity outcomes, and hard tags', () => {
+  it('validates attempt fields, fixed per-activity outcomes, and tags', () => {
     expect(problemsWithAttempt({ activity: 'ice' })).toEqual([
       'session #1, attempt #1 (id a1…): unknown activity "ice"',
     ]);
@@ -156,14 +156,14 @@ describe('validateBackup', () => {
     expect(problemsWithAttempt({ location: 'BW Ost' })).toEqual([
       'session #1, attempt #1 (id a1…): unknown field "location"',
     ]);
-    expect(problemsWithAttempt({ hard: [] })).toEqual([
-      'session #1, attempt #1 (id a1…): hard must not be empty (omit when empty)',
+    expect(problemsWithAttempt({ tags: [] })).toEqual([
+      'session #1, attempt #1 (id a1…): tags must not be empty (omit when empty)',
     ]);
-    expect(problemsWithAttempt({ hard: ['Crimp'] })).toEqual([
-      'session #1, attempt #1 (id a1…): hard tag "Crimp" is not normalised (expected "crimp")',
+    expect(problemsWithAttempt({ tags: ['Crimp'] })).toEqual([
+      'session #1, attempt #1 (id a1…): tag "Crimp" is not normalised (expected "crimp")',
     ]);
-    expect(problemsWithAttempt({ hard: ['crimp', 'crimp'] })).toEqual([
-      'session #1, attempt #1 (id a1…): duplicate hard tag "crimp"',
+    expect(problemsWithAttempt({ tags: ['crimp', 'crimp'] })).toEqual([
+      'session #1, attempt #1 (id a1…): duplicate tag "crimp"',
     ]);
   });
 
@@ -252,7 +252,7 @@ describe('migrateV1ToV2 script', () => {
         angle: '40',
         grade: 'v5',
         outcome: 'fail',
-        hard: ['crimp'],
+        tags: ['crimp'],
       },
       {
         id: 'a3',

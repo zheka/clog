@@ -69,7 +69,7 @@ describe('Session screen', () => {
     expect($('homeScreen')).not.toBeNull();
   });
 
-  it('shows live session stats, grade spread, hard tags, and activity badge only on mixed sessions', async () => {
+  it('shows live session stats, grade spread, tags, and activity badge only on mixed sessions', async () => {
     const single = session({
       id: 's-single',
       startedAt: '2026-12-26T10:00:00Z',
@@ -87,7 +87,7 @@ describe('Session screen', () => {
           activity: 'boulder',
           grade: '6',
           outcome: 'fail',
-          hard: ['crimp'],
+          tags: ['crimp'],
         }),
       ],
     });
@@ -109,7 +109,7 @@ describe('Session screen', () => {
           angle: '40',
           grade: 'v5',
           outcome: 'fail',
-          hard: ['body tension'],
+          tags: ['body tension'],
         }),
       ],
     });
@@ -120,10 +120,10 @@ describe('Session screen', () => {
     q('[data-session-id="s-single"]').click();
     expect(document.querySelectorAll('.activity-badge')).toHaveLength(0);
     expect($('sessionStats').textContent).toContain('2 tries');
-    expect($('sessionStats').textContent).toContain('50%');
+    expect($('sessionStats').textContent).toContain('of max');
     expect($('sessionStats').textContent).toContain('30m');
     expect($('gradeSpread').textContent).toContain('5 (1/1) · 6 (0/1)');
-    expect($('sessionHardTags').textContent).toContain('crimp 1');
+    expect($('sessionTags').textContent).toContain('crimp 1');
     // Attempts listed newest first
     expect(
       [...document.querySelectorAll('.attempt-card')].map((e) => e.getAttribute('data-attempt-id')),

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** UI tests: AttemptSheet (Kind bar, prefill, activity fields, multi-select hard tags, fixed outcomes, edit & delete). */
+/** UI tests: AttemptSheet (Kind bar, prefill, activity fields, multi-select tags, fixed outcomes, edit & delete). */
 import { describe, expect, it, vi } from 'vitest';
 import {
   $,
@@ -30,7 +30,7 @@ describe('AttemptSheet', () => {
             activity: 'boulder',
             grade: '6',
             outcome: 'send',
-            hard: ['crimp'],
+            tags: ['crimp'],
           }),
         ],
       }),
@@ -42,18 +42,23 @@ describe('AttemptSheet', () => {
     expect($('kindBody').classList.contains('hidden')).toBe(true);
     expect($('kindSummaryText').textContent).toBe('boulder');
     expect($<HTMLInputElement>('field-grade').value).toBe('6');
-    // Hard tags always start empty on a new attempt
-    expect(document.querySelectorAll('#hardChips .hard-selected')).toHaveLength(0);
+    // Tags always start empty on a new attempt
+    expect($('selectedTags')).toBeNull();
     // Previous outcome highlighted; boulder does not offer onsight
     expect(texts('#outcomeChips .chip')).toEqual(['flash', 'send', 'fail', 'working']);
     expect(q('#outcomeChips .chip.current').textContent).toBe('send');
 
-    // Toggle a history hard tag + add a new one
-    clickChip('hardChips', 'crimp');
-    type('hardInput', 'Body  Tension');
-    q('#newHardChips .new-hard-chip').click();
-    expect($<HTMLInputElement>('hardInput').value).toBe('');
-    expect(texts('#hardChips .hard-selected')).toEqual(['crimp', 'body tension']);
+    // Toggle a history tag + add a new one -> both move to #selectedTags above the input
+    clickChip('tagChips', 'crimp');
+    expect(texts('#tagChips .chip-small')).not.toContain('crimp');
+    type('tagsInput', 'Body  Tension');
+    q('#newTagChips .new-tag-chip').click();
+    expect($<HTMLInputElement>('tagsInput').value).toBe('');
+    expect(
+      [...document.querySelectorAll('#selectedTags .selected-tag-chip')].map((e) =>
+        e.getAttribute('data-tag'),
+      ),
+    ).toEqual(['crimp', 'body tension']);
 
     // 1-tap outcome saves immediately
     clickChip('outcomeChips', 'fail');
@@ -64,7 +69,7 @@ describe('AttemptSheet', () => {
       activity: 'boulder',
       grade: '6',
       outcome: 'fail',
-      hard: ['crimp', 'body tension'],
+      tags: ['crimp', 'body tension'],
     });
   });
 
@@ -126,7 +131,7 @@ describe('AttemptSheet', () => {
             activity: 'boulder',
             grade: '5',
             outcome: 'fail',
-            hard: ['crimp'],
+            tags: ['crimp'],
           }),
         ],
       }),
@@ -135,17 +140,22 @@ describe('AttemptSheet', () => {
     q('[data-attempt-id="a1"]').click();
     expect($('attemptSheetTitle').textContent).toBe('Edit Attempt');
     expect($('deleteBtn').style.display).toBe('block');
-    expect(texts('#hardChips .hard-selected')).toEqual(['crimp']);
+    expect(
+      [...document.querySelectorAll('#selectedTags .selected-tag-chip')].map((e) =>
+        e.getAttribute('data-tag'),
+      ),
+    ).toEqual(['crimp']);
 
-    // Deselect crimp and change grade + outcome
-    clickChip('hardChips', 'crimp');
+    // Deselect crimp from #selectedTags above the input and change grade + outcome
+    q('#selectedTags [data-tag="crimp"]').click();
+    expect($('selectedTags')).toBeNull();
     type('field-grade', '6');
     clickChip('outcomeChips', 'send');
 
     const [edited] = storedSessions()[0].attempts as Record<string, unknown>[];
     expect(edited.grade).toBe('6');
     expect(edited.outcome).toBe('send');
-    expect('hard' in edited).toBe(false);
+    expect('tags' in edited).toBe(false);
 
     // Reopen and delete with two taps
     q('[data-attempt-id="a1"]').click();

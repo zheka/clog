@@ -11,7 +11,7 @@ async function importBackup(page: Page) {
   await expect(page.locator('.session-row')).toHaveCount(3);
 }
 
-test('starts empty, starts a session, logs an attempt with hard tag, and smart-launches back into it on reload', async ({
+test('starts empty, starts a session, logs an attempt with a tag, and smart-launches back into it on reload', async ({
   page,
 }) => {
   await page.goto('');
@@ -31,8 +31,8 @@ test('starts empty, starts a session, logs an attempt with hard tag, and smart-l
   const sheet = page.locator('#attemptSheet .modal-sheet');
   await expect(sheet).toBeVisible();
   await page.locator('#field-grade').fill('6a');
-  await page.locator('#hardInput').fill('Crimp');
-  await page.locator('#newHardChips .new-hard-chip').click();
+  await page.locator('#tagsInput').fill('Crimp');
+  await page.locator('#newTagChips .new-tag-chip').click();
   await page.locator('#outcomeChips .chip', { hasText: 'send' }).click();
 
   await expect(page.locator('#attemptSheet')).not.toHaveClass(/active/);
@@ -103,7 +103,7 @@ test('imports a backup: Home shows period graph & newest-first sessions, mixed s
 test('layout on a phone: sheet at the top, one-line chip rows that scroll', async ({ page }) => {
   await page.goto('');
   await importBackup(page);
-  // Open Demo Gym (has 8 distinct hard tags across its attempts)
+  // Open Demo Gym (has 8 distinct tags across its attempts)
   await page.locator('.session-row').nth(2).click();
   await page.locator('#newAttemptBtn').click();
 
@@ -113,7 +113,7 @@ test('layout on a phone: sheet at the top, one-line chip rows that scroll', asyn
   const box = await page.locator('#attemptSheet .modal-sheet').boundingBox();
   expect(box!.y).toBeLessThan(10); // opens from the top
 
-  const row = page.locator('#hardChips');
+  const row = page.locator('#tagChips');
   await expect(row.locator('.chip-small')).toHaveCount(8);
   const tops = await row
     .locator('.chip-small')

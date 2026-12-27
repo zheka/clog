@@ -255,8 +255,9 @@ context.
   attempt time (`sameSessionHours`) and whether `after` is set. Duration is computed from
   attempts rather than when `after` was tapped.
 - **Fixed outcomes in `config.ts`:** `onsight` (routes), `flash`, `send`, `fail`, `working`.
-- **Optional multi-select `"what was hard"` (`hard?: string[]`) on attempts:** recorded
-  regardless of outcome (sent or failed), normalised lowercase names. No top-level `hardTags`
+- **Optional multi-select tags (`tags?: string[]`, prompted as `"what was hard"`) on attempts:** recorded
+  regardless of outcome (sent or failed), normalised lowercase names. Named `tags` in the schema
+  to avoid confusion with `after: 1` ("hard") and `% hard` intensity. No top-level `tags`
   registry: chip suggestions derive directly from existing attempts by recency, so typos or
   deleted attempts never leave ghost tags behind.
 - **No stored session classes or text notes yet:** periodization stats and future objective
@@ -267,12 +268,12 @@ context.
   backups are converted once by a standalone script (`scripts/migrate-v1-to-v2.mjs`) so the app
   stays strictly `0.2.0`. Consecutive same-day/same-location attempts group into sessions
   (`before`/`after` omitted to keep historical data honest), `work` outcomes map to `working`,
-  and all `failure` outcomes move as-is to `outcome: "fail"` + `hard: [name]` (lossless; old
+  and all `failure` outcomes move as-is to `outcome: "fail"` + `tags: [name]` (lossless; old
   fall-mechanics tags naturally roll off the recency chip row).
 
 **Rejected:**
 
-- Top-level `hardTags` registry (no per-tag metadata to store; risks orphaned tags).
+- Top-level `tags` registry (no per-tag metadata to store; risks orphaned tags).
 - Flat `attempts[]` with `sessionId` foreign key (harder to inspect, larger JSON, extra orphan
   handling; nested still merges cleanly by `id` for future Drive sync).
 - Storing `active` or `endedAt` on sessions (`startedAt` + `after` + `sameSessionHours` is

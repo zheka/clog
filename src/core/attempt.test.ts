@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { createAttempt, getField, normalizeHardTags, sortByTime, withChanges } from './attempt';
+import { createAttempt, getField, normalizeTags, sortByTime, withChanges } from './attempt';
 import { makeAttempt } from './test-helpers';
 
 describe('createAttempt', () => {
-  it('creates an attempt with id, timestamp, activity fields, outcome, and optional hard tags', () => {
+  it('creates an attempt with id, timestamp, activity fields, outcome, and optional tags', () => {
     const now = new Date('2026-12-27T11:40:12.000Z');
     const a = createAttempt(
       {
         activity: 'kilter',
         fields: { angle: '40', grade: 'v5' },
         outcome: 'send',
-        hard: [' Crimp ', 'Body  Tension', 'crimp'],
+        tags: [' Crimp ', 'Body  Tension', 'crimp'],
       },
       now,
     );
@@ -21,18 +21,18 @@ describe('createAttempt', () => {
       angle: '40',
       grade: 'v5',
       outcome: 'send',
-      hard: ['crimp', 'body tension'],
+      tags: ['crimp', 'body tension'],
     });
   });
 
-  it('omits hard when empty and omits empty activity fields', () => {
+  it('omits tags when empty and omits empty activity fields', () => {
     const a = createAttempt({
       activity: 'boulder',
       fields: { grade: '6', angle: '' },
       outcome: 'flash',
-      hard: ['  '],
+      tags: ['  '],
     });
-    expect('hard' in a).toBe(false);
+    expect('tags' in a).toBe(false);
     expect('angle' in a).toBe(false);
     expect(getField(a, 'grade')).toBe('6');
     expect(getField(a, 'angle')).toBe('');
@@ -46,13 +46,13 @@ describe('withChanges', () => {
       angle: '40',
       grade: 'v5',
       style: 'lead', // not listed for kilter
-      hard: ['crimp'],
+      tags: ['crimp'],
     });
     const updated = withChanges(original, {
       activity: 'boulder',
       fields: { grade: '6' },
       outcome: 'fail',
-      hard: ['power'],
+      tags: ['power'],
     });
     expect(updated).toEqual({
       id: original.id,
@@ -61,30 +61,30 @@ describe('withChanges', () => {
       style: 'lead',
       grade: '6',
       outcome: 'fail',
-      hard: ['power'],
+      tags: ['power'],
     });
     expect('angle' in updated).toBe(false);
   });
 
-  it('drops hard when cleared', () => {
-    const original = makeAttempt({ hard: ['crimp'] });
+  it('drops tags when cleared', () => {
+    const original = makeAttempt({ tags: ['crimp'] });
     const updated = withChanges(original, {
       activity: 'boulder',
       fields: { grade: 'v4' },
       outcome: 'flash',
-      hard: [],
+      tags: [],
     });
-    expect('hard' in updated).toBe(false);
+    expect('tags' in updated).toBe(false);
   });
 });
 
-describe('normalizeHardTags & sortByTime', () => {
-  it('normalises and deduplicates hard tags', () => {
-    expect(normalizeHardTags(['Crimp', '  crimp ', '', 'Body  Tension'])).toEqual([
+describe('normalizeTags & sortByTime', () => {
+  it('normalises and deduplicates tags', () => {
+    expect(normalizeTags(['Crimp', '  crimp ', '', 'Body  Tension'])).toEqual([
       'crimp',
       'body tension',
     ]);
-    expect(normalizeHardTags(undefined)).toEqual([]);
+    expect(normalizeTags(undefined)).toEqual([]);
   });
 
   it('sorts oldest first without mutating', () => {

@@ -7,7 +7,7 @@
  *   attempt's `loggedAt`; `before` and `after` omitted).
  * - `success` outcomes keep `onsight` (route), `flash`, `send` (other `success` -> `send`).
  * - `work` outcomes (`working`, `bailed off`, …) map to `working`.
- * - All `failure` outcomes move as-is to `outcome: "fail"` + `hard: [name]`.
+ * - All `failure` outcomes move as-is to `outcome: "fail"` + `tags: [name]`.
  *
  * Usage:
  *   node scripts/migrate-v1-to-v2.mjs <input-v1.json> [output-v2.json]
@@ -86,7 +86,7 @@ export function migrateV1ToV2(v1Data, now = new Date()) {
     }
 
     let outcome;
-    let hard;
+    let tags;
     if (category === 'success') {
       if (rawOutcome === 'onsight') {
         outcome = raw.activity === 'route' ? 'onsight' : 'flash';
@@ -99,7 +99,7 @@ export function migrateV1ToV2(v1Data, now = new Date()) {
       outcome = 'working';
     } else if (category === 'failure') {
       outcome = 'fail';
-      hard = [rawOutcome];
+      tags = [rawOutcome];
     } else {
       throw new Error(`Attempt ${raw.id}: unknown category "${category}" for "${rawOutcome}"`);
     }
@@ -117,7 +117,7 @@ export function migrateV1ToV2(v1Data, now = new Date()) {
       }
     }
     attempt.outcome = outcome;
-    if (hard) attempt.hard = hard;
+    if (tags) attempt.tags = tags;
 
     current.attempts.push(attempt);
   }

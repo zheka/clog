@@ -49,7 +49,7 @@ The reference list of every name in the schema. The rest of this document uses t
 | `loggedAt` | when the attempt was **logged**, not when the climb happened        |
 | `activity` | `boulder`, `route` or `kilter` (can mix freely within a session)    |
 | `outcome`  | fixed outcome: `onsight` (routes), `flash`, `send`, `fail`, `working` |
-| `hard`     | optional list of normalised `"what was hard"` tags (omitted if empty) |
+| `tags`     | optional list of normalised tags, e.g. what felt hard (omitted if empty) |
 | `grade`    | activity field (all activities), free text                          |
 | `angle`    | activity field of `kilter`, free text (e.g. `"40"`)                 |
 
@@ -97,7 +97,7 @@ as separate sessions.
       "angle": "40",
       "grade": "v5",
       "outcome": "send",
-      "hard": ["crimp", "body tension"]
+      "tags": ["crimp", "body tension"]
     }
   ]
 }
@@ -108,7 +108,7 @@ as separate sessions.
 - **session:** `startedAt`, `location`, `before` (`-1` weak / `0` ok / `1` strong), `after`
   (`-1` easy / `0` normal / `1` hard);
 - **attempt:** `loggedAt`, `activity` (`boulder` / `route` / `kilter`), activity fields
-  (`grade`, `angle`, …), `outcome`, and optional `hard` tags.
+  (`grade`, `angle`, …), `outcome`, and optional `tags`.
 
 **Why attempts are nested inside sessions.** An attempt belongs to exactly one session. Nesting
 guarantees referential integrity (no dangling `sessionId`), avoids repeating a session UUID and
@@ -125,7 +125,7 @@ read.
   sessions and attempts (duration uses first/start to last attempt, never when `after` was
   tapped). Session classification (e.g. capacity / strength / power / projecting / deloading) is
   intentionally deferred until enough `0.2.0` data is collected.
-- **No top-level `hardTags` registry:** `"what was hard"` tags have no per-tag metadata, so chip
+- **No top-level `tags` registry:** attempt tags have no per-tag metadata, so chip
   suggestions derive directly from `attempts` by recency (just like `location` and `grade`).
   Deleting or editing an attempt never leaves orphaned tags behind.
 
@@ -182,7 +182,7 @@ export const config: AppConfig = {
   **Planned:** field properties (a `°` suffix, a label, a placeholder) when a need shows up.
 - Field names are keys in the flat attempt record, so (checked by `src/config.test.ts`) they
   are lowercase letters and digits, not one of `id`, `loggedAt`, `activity`, `location`,
-  `outcome`, `hard`, `updatedAt`, `deletedAt`, defined in `fields`, and unique within an
+  `outcome`, `tags`, `updatedAt`, `deletedAt`, defined in `fields`, and unique within an
   activity.
 - Activity names must be unique and normalised like tag names.
 - Renaming or removing an activity or field that saved data uses needs a migration of the data;
@@ -191,7 +191,7 @@ export const config: AppConfig = {
 ### "What was hard" tags (on attempts)
 
 Instead of failure-reason outcomes, each attempt may record **what felt hard on this climb**
-(`hard?: string[]`), **regardless of outcome** (on a `flash` or `send` just as much as on a
+(`tags?: string[]`), **regardless of outcome** (on a `flash` or `send` just as much as on a
 `fail` or `working` try).
 
 - Optional, multi-select, omitted when empty (easy warmups take 0 extra taps).
@@ -242,7 +242,7 @@ restore and for scripts.
           "activity": "boulder",
           "grade": "6",
           "outcome": "send",
-          "hard": ["crimp"]
+          "tags": ["crimp"]
         }
       ]
     }
@@ -268,7 +268,7 @@ code in the app:
   attempt's `loggedAt`; `before` and `after` omitted).
 - `success` outcomes keep `onsight`, `flash`, `send` (other `success` → `send`); `work`
   outcomes (`working`, `bailed off`) map to `working`.
-- All `failure` outcomes move as-is to `outcome: "fail"` + `hard: [name]` (lossless; old
+- All `failure` outcomes move as-is to `outcome: "fail"` + `tags: [name]` (lossless; old
   fall-mechanics tags naturally roll off the recency chip row).
 
 ### Import is strict
@@ -277,7 +277,7 @@ Import **replaces all data** (no merge) and is **all-or-nothing**: nothing is fi
 A file with any problem is refused with a list of what is wrong, e.g.
 `session #2, attempt #5 (id 6f1c…): outcome "flashh" is not valid`. Checked: version, session
 structure (`id`, `startedAt`, cleaned `location`, valid `before`/`after`), unknown activity,
-field or outcome, invalid or unnormalised/duplicate `hard` tags, missing or duplicate ids (across
+field or outcome, invalid or unnormalised/duplicate `tags`, missing or duplicate ids (across
 all sessions and across all attempts), invalid times, non-text field values, values that are not
 cleaned.
 
@@ -328,15 +328,19 @@ sheet** and **Backup menu**).
 
 - **Header:** `Climbing Log` and the backup menu button.
 - **Periodization graph card** (`4w` / `8w` / `all`): two aligned inline-SVG tracks sharing a
-  real calendar X-axis (so rest days and illness gaps show up naturally as empty space):
-  - **Intensity** (`% hard` — share of attempts that were not an untagged `flash`/`onsight`),
-    plotted over time;
-  - **Volume** (activity-weighted tries or duration), plotted as vertical bars below.
-  - Below the graph, top `"what was hard"` tags in the selected window (hidden when empty).
+  real calendar X-axis (so rest days and illness gaps show up naturally as empty space, with the
+  line broken across gaps > 10 days):
+  - **Difficulty** (`% max` — load-weighted exponential grade level relative to your current
+    recent max sent grade per `(activity, location)`, or globally for `kilter`), plotted over
+    time with dots tinted by `after`;
+  - **Load** (total grade- and activity-weighted training output, with a dashed recent 8-week
+    median baseline), plotted as vertical bars below. `working` with tags counts as crux work at
+    grade (0.5× load); untagged `working` counts as low-load rehearsal (0.25× load & difficulty).
+  - Below the graph, top tags in the selected window (hidden when empty).
 - **Recent sessions:** flat newest-first list (no week grouping). Each row shows date,
-  location, activities, duration, tries, `% hard`, `after` (`easy` / `normal` / `hard`, omitted
-  when not set so unfinished sessions stand out), and a thin stacked outcome mix bar. Tapping a
-  row opens it on the **Session** screen.
+  location, activities, duration, tries, load, `% max`, `after` (`easy` / `normal` / `hard`,
+  omitted when not set so unfinished sessions stand out), and a thin stacked outcome mix bar.
+  Tapping a row opens it on the **Session** screen.
 - **`+` button (`New session`):** immediately opens the **Session** screen for a new session
   (prefilled with the previous session's `location`, or a draft awaiting `location` on a fresh
   install).
@@ -353,10 +357,11 @@ Used for both the active session and any opened past session.
   - `Before`: `weak` (`-1`) / `ok` (`0`) / `strong` (`1`) toggle buttons (second tap clears);
   - `After`: `easy` (`-1`) / `normal` (`0`) / `hard` (`1`) toggle buttons (second tap clears);
   - `Delete session` with two-tap confirmation (returns to Home).
-- **Section 2 · Session stats:** headline volume, hard tries (`%`), and duration; stacked
-  outcome mix bar (`onsight/flash` | `send` | `fail` | `working`) with counts; per-activity grade
-  spread (`sent/tries` per grade, e.g. `4 (2/2) · 5 (2/2) · 6 (2/5) · 7 (1/6)`); top `"what was
-  hard"` tags in this session. Replaced by a short prompt when the session has 0 attempts.
+- **Section 2 · Session stats:** headline Load (with tries), Difficulty (`%` of current recent
+  max), and duration; stacked outcome mix bar (`onsight/flash` | `send` | `fail` | `working`)
+  with counts; per-activity grade spread (`sent/tries` per grade, e.g.
+  `4 (2/2) · 5 (2/2) · 6 (2/5) · 7 (1/6)`); top tags in this session. Replaced by a short prompt
+  when the session has 0 attempts.
 - **Section 3 · Attempts:** newest first. Each card shows time, optional activity badge (only
   when the session mixes >1 activity), the activity's fields as badges, the outcome badge in its
   category colour, and any `"what was hard"` tags. Tapping a card opens the Attempt sheet to
@@ -402,10 +407,11 @@ Used for both the active session and any opened past session.
 
 ### "What was hard" and Outcomes
 
-- **`"What was hard"`** is optional and multi-select: tapping a chip toggles it on/off without
-  saving. Selected tags stay visible at the front of the row. While typing a normalised tag not
-  already in history, a `+ <name>` chip appears below: tapping it selects the tag on this
-  attempt and clears the input.
+- **`"What was hard"`** is optional and multi-select: tapping a chip selects it without saving,
+  moving it into a dedicated selected-tags row **above** the search input (tapping a selected tag
+  removes it). The row below shows unselected history candidates. While typing a normalised tag
+  not already in history or selected, a `+ <name>` chip appears below: tapping it selects the tag
+  on this attempt and clears the input.
 - **Outcomes** are a single fixed row per activity (`flash`, `send`, `fail`, `working`; plus
   `onsight` for `route`). Tapping an outcome chip **saves the attempt immediately**. The
   previous attempt's outcome (or when editing, the attempt's own) is highlighted.
@@ -454,7 +460,7 @@ itself. A valid empty backup (`sessions: []`) can be imported.
   `session.id` and nested `attempt.id`. Needs `updatedAt` and `deletedAt` (a patch version);
   until then deletes are real deletes.
 - **Objective session classification** (`deloading`, `capacity`, `strength`, `power`,
-  `projecting`) derived on the fly once enough `0.2.0` data (`hard` tags, `before`/`after`,
+  `projecting`) derived on the fly once enough `0.2.0` data (`tags`, `before`/`after`,
   mixed sessions) is collected.
 
 ## Open questions

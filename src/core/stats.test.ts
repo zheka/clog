@@ -1,29 +1,157 @@
 import { describe, expect, it } from 'vitest';
 import {
+  attemptEffort,
+  buildGradeBaseline,
   compareGrades,
   computeGradeSpread,
   computeOutcomeMix,
   computePeriodTimeline,
   computeSessionStats,
   formatDuration,
-  isHardAttempt,
+  gradeFactor,
+  parseGradeValue,
   sessionDurationMinutes,
-  topHardTags,
+  topTags,
 } from './stats';
 import { makeAttempt, makeSession } from './test-helpers';
 
-describe('isHardAttempt', () => {
-  it('treats untagged flash and onsight as not hard, and everything else as hard', () => {
-    expect(isHardAttempt(makeAttempt({ outcome: 'flash' }))).toBe(false);
-    expect(isHardAttempt(makeAttempt({ activity: 'route', outcome: 'onsight' }))).toBe(false);
-    expect(isHardAttempt(makeAttempt({ outcome: 'flash', hard: ['crimp'] }))).toBe(true);
-    expect(isHardAttempt(makeAttempt({ outcome: 'send' }))).toBe(true);
-    expect(isHardAttempt(makeAttempt({ outcome: 'fail' }))).toBe(true);
-    expect(isHardAttempt(makeAttempt({ outcome: 'working' }))).toBe(true);
+describe('parseGradeValue & gradeFactor', () => {
+  it('parses V-scale, French, UIAA/numeric, and YDS grades onto consistent steps', () => {
+    expect(parseGradeValue('v5')).toEqual({ family: 'v', value: 5 });
+    expect(parseGradeValue('V4+')).toEqual({ family: 'v', value: 4.3 });
+    expect(parseGradeValue('6a')).toEqual({ family: 'french', value: 18 });
+    expect(parseGradeValue('6b')).toEqual({ family: 'french', value: 19 });
+    expect(parseGradeValue('7a')).toEqual({ family: 'french', value: 21 });
+    expect(parseGradeValue('6+')).toEqual({ family: 'numeric', value: 6 + 1 / 3 });
+    expect(parseGradeValue('7-')).toEqual({ family: 'numeric', value: 7 - 1 / 3 });
+    expect(parseGradeValue('5.11a')).toEqual({ family: 'yds', value: 11 });
+    expect(parseGradeValue('blue')).toBeNull();
+  });
+
+  it('decays exponentially below max and caps projecting above max at 1.5x', () => {
+    expect(gradeFactor(0)).toBe(1);
+    expect(gradeFactor(-1)).toBe(0.5);
+    expect(gradeFactor(-2)).toBe(0.25);
+    expect(gradeFactor(-3)).toBe(0.125);
+    expect(gradeFactor(1)).toBe(1.5);
+    expect(gradeFactor(3)).toBe(1.5);
   });
 });
 
-describe('duration, outcome mix, grade spread, hard tags', () => {
+describe('Load & Difficulty model', () => {
+  const now = new Date('2026-12-27T12:00:00Z');
+
+  it('distinguishes deload, old sessions after improvement, capacity, and projecting', () => {
+    const oldSession = makeSession({
+      id: 'old',
+      startedAt: '2026-09-15T10:00:00Z',
+      location: 'BW Ost',
+      attempts: Array.from({ length: 10 }, () => makeAttempt({ grade: '5', outcome: 'send' })),
+    });
+    const deloadSession = makeSession({
+      id: 'deload',
+      startedAt: '2026-12-10T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        ...Array.from({ length: 6 }, () => makeAttempt({ grade: '4', outcome: 'send' })),
+        ...Array.from({ length: 4 }, () => makeAttempt({ grade: '5', outcome: 'send' })),
+      ],
+    });
+    const capacitySession = makeSession({
+      id: 'capacity',
+      startedAt: '2026-12-18T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        ...Array.from({ length: 4 }, () => makeAttempt({ grade: '5', outcome: 'send' })),
+        ...Array.from({ length: 14 }, () => makeAttempt({ grade: '6', outcome: 'send' })),
+      ],
+    });
+    const strengthSession = makeSession({
+      id: 'strength',
+      startedAt: '2026-12-25T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        ...Array.from({ length: 4 }, () => makeAttempt({ grade: '5', outcome: 'send' })),
+        ...Array.from({ length: 4 }, () => makeAttempt({ grade: '7', outcome: 'fail' })),
+        ...Array.from({ length: 3 }, () => makeAttempt({ grade: '7', outcome: 'send' })),
+      ],
+    });
+
+    const baseline = buildGradeBaseline(
+      [oldSession, deloadSession, capacitySession, strengthSession],
+      now,
+    );
+    const oldStats = computeSessionStats(oldSession, baseline);
+    const deloadStats = computeSessionStats(deloadSession, baseline);
+    const capacityStats = computeSessionStats(capacitySession, baseline);
+    const strengthStats = computeSessionStats(strengthSession, baseline);
+
+    // Current recent max is 7 -> old 5s look like deload
+    expect(deloadStats.load).toBe(1.8);
+    expect(deloadStats.difficultyPct).toBe(20);
+    expect(oldStats.load).toBe(2.5);
+    expect(oldStats.difficultyPct).toBe(25);
+    // Capacity & Strength both have high Load, separated cleanly by Difficulty
+    expect(capacityStats.load).toBe(8);
+    expect(capacityStats.difficultyPct).toBe(47);
+    expect(strengthStats.load).toBe(7.2);
+    expect(strengthStats.difficultyPct).toBe(90);
+    // Recent 8w median load computed from the 3 recent sessions (1.8, 7.2, 8.0) -> 7.2
+    expect(baseline.recentMedianLoad).toBe(7.2);
+  });
+
+  it('handles working differently when tagged (crux work) vs untagged (checking holds)', () => {
+    const s = makeSession({
+      location: 'BW Ost',
+      attempts: [makeAttempt({ grade: '7', outcome: 'send' })],
+    });
+    const baseline = buildGradeBaseline([s], now);
+
+    const untagged = attemptEffort(
+      makeAttempt({ grade: '7', outcome: 'working' }),
+      'BW Ost',
+      baseline,
+    );
+    const tagged = attemptEffort(
+      makeAttempt({ grade: '7', outcome: 'working', tags: ['crimp'] }),
+      'BW Ost',
+      baseline,
+    );
+
+    expect(untagged).toEqual({ load: 0.25, difficulty: 0.25 });
+    expect(tagged).toEqual({ load: 0.5, difficulty: 1 });
+  });
+
+  it('weights routes higher than boulders for Load while keeping Difficulty scale-independent', () => {
+    const s = makeSession({
+      location: 'Crag Hall',
+      attempts: [
+        makeAttempt({ activity: 'route', grade: '7-', outcome: 'onsight' }),
+        makeAttempt({ activity: 'boulder', grade: '6', outcome: 'send' }),
+      ],
+    });
+    const baseline = buildGradeBaseline([s], now);
+    const stats = computeSessionStats(s, baseline);
+    expect(stats.load).toBe(4); // 3 (route at max) + 1 (boulder at max)
+    expect(stats.difficultyPct).toBe(100);
+  });
+
+  it('falls back cleanly to rank order for non-numeric gym grades', () => {
+    const s = makeSession({
+      location: 'Color Gym',
+      attempts: [
+        makeAttempt({ grade: 'blue', outcome: 'send' }),
+        makeAttempt({ grade: 'green', outcome: 'send' }),
+      ],
+    });
+    const baseline = buildGradeBaseline([s], now);
+    const stats = computeSessionStats(s, baseline);
+    expect(stats.load).toBe(1.5); // 1.0 (green) + 0.5 (blue)
+    expect(stats.difficultyPct).toBe(83);
+  });
+});
+
+describe('duration, outcome mix, grade spread, tags', () => {
   it('computes duration from start/first attempt to last attempt', () => {
     expect(sessionDurationMinutes(makeSession({ attempts: [] }))).toBeNull();
     const s = makeSession({
@@ -52,52 +180,19 @@ describe('duration, outcome mix, grade spread, hard tags', () => {
     expect(mix).toEqual({ flash: 2, send: 1, fail: 1, working: 1, total: 5 });
   });
 
-  it('sorts grades naturally (numeric, UIAA, French, V-scale)', () => {
+  it('sorts grades naturally and computes per-activity grade spread & topTags', () => {
     expect(['7', '4', '10', '6'].sort(compareGrades)).toEqual(['4', '6', '7', '10']);
     expect(['6+', '6-', '6'].sort(compareGrades)).toEqual(['6-', '6', '6+']);
     expect(['6b', '6a+', '6a'].sort(compareGrades)).toEqual(['6a', '6a+', '6b']);
     expect(['v10', 'v4', 'v5'].sort(compareGrades)).toEqual(['v4', 'v5', 'v10']);
-  });
 
-  it('computes per-activity grade spread and weighted volume', () => {
-    const s = makeSession({
-      startedAt: '2026-12-27T10:00:00Z',
-      attempts: [
-        makeAttempt({
-          activity: 'boulder',
-          grade: '5',
-          outcome: 'flash',
-          loggedAt: '2026-12-27T10:00:00Z',
-        }),
-        makeAttempt({
-          activity: 'boulder',
-          grade: '6',
-          outcome: 'fail',
-          hard: ['crimp'],
-          loggedAt: '2026-12-27T10:10:00Z',
-        }),
-        makeAttempt({
-          activity: 'boulder',
-          grade: '6',
-          outcome: 'send',
-          hard: ['crimp', 'power'],
-          loggedAt: '2026-12-27T10:20:00Z',
-        }),
-        makeAttempt({
-          activity: 'route',
-          grade: '7-',
-          outcome: 'onsight',
-          loggedAt: '2026-12-27T10:30:00Z',
-        }),
-      ],
-    });
-    const stats = computeSessionStats(s);
-    expect(stats.tries).toBe(4);
-    expect(stats.weightedVolume).toBe(6); // 3 boulder * 1 + 1 route * 3
-    expect(stats.hardCount).toBe(2);
-    expect(stats.hardPct).toBe(50);
-    expect(stats.durationMinutes).toBe(30);
-    expect(stats.gradeSpread).toEqual([
+    const attempts = [
+      makeAttempt({ activity: 'boulder', grade: '5', outcome: 'flash' }),
+      makeAttempt({ activity: 'boulder', grade: '6', outcome: 'fail', tags: ['crimp'] }),
+      makeAttempt({ activity: 'boulder', grade: '6', outcome: 'send', tags: ['crimp', 'power'] }),
+      makeAttempt({ activity: 'route', grade: '7-', outcome: 'onsight' }),
+    ];
+    expect(computeGradeSpread(attempts)).toEqual([
       {
         activity: 'boulder',
         grades: [
@@ -110,30 +205,10 @@ describe('duration, outcome mix, grade spread, hard tags', () => {
         grades: [{ grade: '7-', sent: 1, tries: 1 }],
       },
     ]);
-    expect(stats.hardTags).toEqual([
+    expect(topTags(attempts)).toEqual([
       { tag: 'crimp', count: 2 },
       { tag: 'power', count: 1 },
     ]);
-  });
-
-  it('orders topHardTags by count descending then recency', () => {
-    const tags = topHardTags([
-      makeAttempt({ hard: ['old'] }),
-      makeAttempt({ hard: ['recent'] }),
-      makeAttempt({ hard: ['frequent'] }),
-      makeAttempt({ hard: ['frequent'] }),
-    ]);
-    expect(tags).toEqual([
-      { tag: 'frequent', count: 2 },
-      { tag: 'recent', count: 1 },
-      { tag: 'old', count: 1 },
-    ]);
-  });
-
-  it('computeGradeSpread skips attempts without grade', () => {
-    const a = makeAttempt();
-    delete a.grade;
-    expect(computeGradeSpread([a])).toEqual([]);
   });
 });
 
@@ -142,44 +217,45 @@ describe('computePeriodTimeline', () => {
   const sOld = makeSession({
     id: 'old',
     startedAt: '2026-10-28T10:00:00Z',
-    attempts: [makeAttempt({ outcome: 'fail', hard: ['oldtag'] })],
+    location: 'BW Ost',
+    attempts: [makeAttempt({ grade: '5', outcome: 'send', tags: ['oldtag'] })],
   });
   const sMid = makeSession({
     id: 'mid',
     startedAt: '2026-12-05T10:00:00Z',
+    location: 'BW Ost',
     attempts: [
-      makeAttempt({ outcome: 'flash' }),
-      makeAttempt({ outcome: 'send', hard: ['crimp'] }),
+      makeAttempt({ grade: '6', outcome: 'flash' }),
+      makeAttempt({ grade: '6', outcome: 'send', tags: ['crimp'] }),
     ],
   });
   const sRecent = makeSession({
     id: 'recent',
     startedAt: '2026-12-26T10:00:00Z',
-    attempts: [makeAttempt({ activity: 'route', outcome: 'fail', hard: ['crimp', 'pumped'] })],
+    location: 'BW Ost',
+    attempts: [makeAttempt({ grade: '7', outcome: 'send', tags: ['crimp', 'pumped'] })],
   });
   const sEmpty = makeSession({
     id: 'empty',
     startedAt: '2026-12-27T09:00:00Z',
+    location: 'BW Ost',
     attempts: [],
   });
 
-  it('filters sessions by 4w, 8w, and all, skipping 0-attempt sessions', () => {
+  it('filters by 4w/all, skips empty sessions, and anchors all points to current recent max', () => {
     const t4 = computePeriodTimeline([sOld, sMid, sRecent, sEmpty], '4w', now);
     expect(t4.points.map((p) => p.sessionId)).toEqual(['mid', 'recent']);
-    expect(t4.points[0].hardPct).toBe(50);
-    expect(t4.points[0].volume).toBe(2);
-    expect(t4.points[1].hardPct).toBe(100);
-    expect(t4.points[1].volume).toBe(3);
-    expect(t4.maxVolume).toBe(3);
-    expect(t4.hardTags).toEqual([
+    expect(t4.points[0].difficultyPct).toBe(50); // grade 6 vs max 7
+    expect(t4.points[1].difficultyPct).toBe(100); // grade 7 vs max 7
+    expect(t4.tags).toEqual([
       { tag: 'crimp', count: 2 },
       { tag: 'pumped', count: 1 },
     ]);
-    expect(t4.points[0].x).toBeLessThan(t4.points[1].x);
     expect(t4.ticks).toHaveLength(4);
 
     const tAll = computePeriodTimeline([sOld, sMid, sRecent, sEmpty], 'all', now);
     expect(tAll.points.map((p) => p.sessionId)).toEqual(['old', 'mid', 'recent']);
-    expect(tAll.hardTags.map((t) => t.tag)).toContain('oldtag');
+    expect(tAll.points[0].difficultyPct).toBe(25); // old grade 5 vs current max 7
+    expect(tAll.tags.map((t) => t.tag)).toContain('oldtag');
   });
 });

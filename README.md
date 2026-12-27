@@ -31,25 +31,25 @@ src/
   config.ts           what the app offers: activities, fields, fixed outcomes, constants
   core/               pure logic, no DOM or storage
     types.ts            Session, Attempt, Outcome, Rating, Category
-    attempt.ts          create and update attempts, normalise "what was hard" tags
+    attempt.ts          create and update attempts, normalise tags
     sessions.ts         create/update sessions, active-session detection, date formatting
-    stats.ts            on-the-fly stats: duration, weighted volume, % hard, outcome mix,
-                        per-activity grade spread, period timeline & top hard tags
+    stats.ts            on-the-fly stats: duration, grade-weighted Load & Difficulty (% max),
+                        outcome mix, per-activity grade spread, period timeline & top tags
     text.ts             cleaning and normalising typed text
-    suggestions.ts      recency chip suggestions for locations, activity fields, and hard tags
+    suggestions.ts      recency chip suggestions for locations, activity fields, and tags
   data/
     storage.ts          where the saved text lives (localStorage), parsing and checking it
     backup.ts           JSON backup format "clog 0.2.0" (export, strict import)
   ui/                 Preact components
     App.tsx             navigation (smart launch), header, problem screen, Home/Session, sheets
     HomeScreen.tsx      periodization graph card + flat newest-first recent sessions list
-    PeriodGraph.tsx     aligned Intensity (% hard) & Volume inline-SVG timeline (4w/8w/all)
+    PeriodGraph.tsx     aligned Difficulty (% max) & Load inline-SVG timeline (4w/8w/all)
     SessionScreen.tsx   collapsible session details, live session stats, attempts list
     OutcomeMixBar.tsx   stacked outcome mix bar (onsight/flash | send | fail | working)
     attemptForm.ts      the attempt form's state (signals) and actions, no markup
-    AttemptSheet.tsx    new/edit attempt sheet (Kind bar, fields, hard tags, outcomes, delete)
+    AttemptSheet.tsx    new/edit attempt sheet (Kind bar, fields, tags, outcomes, delete)
     TextField.tsx       a required activity field with its chip row
-    HardTagsField.tsx   optional multi-select "what was hard" chips + "+ <name>"
+    TagsField.tsx       optional multi-select "what was hard" tag chips + "+ <name>"
     OutcomeField.tsx    fixed per-activity 1-tap outcome chips
     ChipRow.tsx         one-line chip row that scrolls sideways, with edge fades
     DoneInput.tsx       text input whose keyboard key is "Done"

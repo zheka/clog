@@ -1,7 +1,7 @@
 import { config } from '../config';
 import type { AttemptForm } from './attemptForm';
 import { Chevron } from './Chevron';
-import { HardTagsField } from './HardTagsField';
+import { TagsField } from './TagsField';
 import { Icon } from './Icon';
 import { OutcomeField } from './OutcomeField';
 import { TextField } from './TextField';
@@ -89,8 +89,8 @@ export function AttemptSheet({ form }: { form: AttemptForm }) {
             ))}
           </div>
 
-          {/* Optional multi-select "What was hard" tags */}
-          <HardTagsField form={form} />
+          {/* Optional multi-select tags ("What was hard") */}
+          <TagsField form={form} />
 
           {/* Fixed 1-tap Outcome chips */}
           <OutcomeField form={form} />

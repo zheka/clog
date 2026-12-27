@@ -84,7 +84,7 @@ describe('backup menu', () => {
 
     it('downloads a clog 0.2.0 backup and closes the menu', async () => {
       const s = session({
-        attempts: [attempt({ activity: 'kilter', angle: '40', hard: ['crimp'] })],
+        attempts: [attempt({ activity: 'kilter', angle: '40', tags: ['crimp'] })],
       });
       await start([s]);
       $('openMenuBtn').click();

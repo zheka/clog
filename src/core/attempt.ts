@@ -12,8 +12,8 @@ export function getField(attempt: Attempt, field: string): string {
   return typeof value === 'string' ? value : '';
 }
 
-/** Normalises, filters empties, and deduplicates "what was hard" tags preserving order. */
-export function normalizeHardTags(tags: readonly string[] | undefined): string[] {
+/** Normalises, filters empties, and deduplicates attempt tags preserving order. */
+export function normalizeTags(tags: readonly string[] | undefined): string[] {
   if (!tags) return [];
   const result: string[] = [];
   const seen = new Set<string>();
@@ -33,8 +33,8 @@ export interface AttemptInput {
   outcome: string;
   /** The activity's own fields; empty values are left out. */
   fields: Record<string, string>;
-  /** Optional "what was hard" tags; omitted on the stored attempt when empty. */
-  hard?: string[];
+  /** Optional tags (e.g. what felt hard); omitted on the stored attempt when empty. */
+  tags?: string[];
 }
 
 export function createAttempt(input: AttemptInput, now = new Date()): Attempt {
@@ -53,7 +53,7 @@ export function withChanges(
   cfg: AppConfig = config,
 ): Attempt {
   const previousFields = new Set(findActivity(attempt.activity, cfg)?.fields ?? []);
-  // Key order as in the design: id, loggedAt, activity, activity fields, outcome, optional hard.
+  // Key order as in the design: id, loggedAt, activity, activity fields, outcome, optional tags.
   const updated: Record<string, string | string[]> = {
     id: attempt.id,
     loggedAt: attempt.loggedAt,
@@ -74,8 +74,8 @@ export function withChanges(
     if (value !== '') updated[field] = value;
   }
   updated.outcome = input.outcome;
-  const hard = normalizeHardTags(input.hard);
-  if (hard.length > 0) updated.hard = hard;
+  const tags = normalizeTags(input.tags);
+  if (tags.length > 0) updated.tags = tags;
   return updated as Attempt;
 }
 

@@ -3,7 +3,7 @@ import { getField } from './attempt';
 import { formatDay, sessionActivities } from './sessions';
 import type { Attempt, Rating, Session } from './types';
 
-/** Relative effort weight per attempt by activity for cross-activity volume. */
+/** Relative total-work weight per attempt by activity for cross-activity Load. */
 export const ACTIVITY_WEIGHTS: Record<string, number> = {
   boulder: 1,
   kilter: 1,
@@ -14,13 +14,288 @@ export function attemptWeight(activity: string): number {
   return ACTIVITY_WEIGHTS[activity] ?? 1;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Recent window (12 weeks) used to anchor each scale's current max sent grade. */
+const BASELINE_DAYS = 84;
+/** Cap on projecting above current max sent grade (1.5x at +0.6+ grades). */
+const MAX_GRADE_FACTOR = 1.5;
+
+export interface ParsedGrade {
+  family: 'v' | 'french' | 'numeric' | 'yds';
+  /** Normalized scale where 1.0 ≈ one full boulder-grade step. */
+  value: number;
+}
+
+const V_GRADE = /^v(\d+)([+-])?$/i;
+const FRENCH_GRADE = /^(\d+)([abc])(\+)?$/i;
+const NUMERIC_GRADE = /^(\d+)([+-])?$/;
+const YDS_GRADE = /^5\.(\d+)([abcd+-])?$/i;
+
+const FRENCH_SUB: Record<string, number> = {
+  a: 0,
+  'a+': 1,
+  b: 2,
+  'b+': 3,
+  c: 4,
+  'c+': 5,
+};
+
+const YDS_SUB: Record<string, number> = {
+  '-': -0.25,
+  a: 0,
+  b: 0.25,
+  c: 0.5,
+  '+': 0.75,
+  d: 0.75,
+};
+
+/** Parses common climbing grade strings onto a numeric scale where 1.0 ≈ one full grade step. */
+export function parseGradeValue(raw: string): ParsedGrade | null {
+  const s = raw.trim();
+  let m = V_GRADE.exec(s);
+  if (m) {
+    const sign = m[2] === '+' ? 0.3 : m[2] === '-' ? -0.3 : 0;
+    return { family: 'v', value: Number(m[1]) + sign };
+  }
+  m = FRENCH_GRADE.exec(s);
+  if (m) {
+    const sub = FRENCH_SUB[`${m[2].toLowerCase()}${m[3] ?? ''}`] ?? 0;
+    // 2 French sub-grades (e.g. 6a -> 6b) ≈ 1 full step.
+    return { family: 'french', value: Number(m[1]) * 3 + sub / 2 };
+  }
+  m = YDS_GRADE.exec(s);
+  if (m) {
+    const sub = m[2] ? (YDS_SUB[m[2].toLowerCase()] ?? 0) : 0;
+    return { family: 'yds', value: Number(m[1]) + sub };
+  }
+  m = NUMERIC_GRADE.exec(s);
+  if (m) {
+    const sign = m[2] === '+' ? 1 / 3 : m[2] === '-' ? -1 / 3 : 0;
+    return { family: 'numeric', value: Number(m[1]) + sign };
+  }
+  return null;
+}
+
+const GRADE_PARTS = /^([a-zA-Z]*)(\d+)(.*)$/;
+const SUFFIX_ORDER: Record<string, number> = {
+  '-': -1,
+  '': 0,
+  '+': 1,
+  a: 10,
+  'a+': 11,
+  b: 20,
+  'b+': 21,
+  c: 30,
+  'c+': 31,
+};
+
+/** Natural grade comparator handling numeric, UIAA (`6-`/`6`/`6+`), French (`6a`/`6a+`), V-grades. */
+export function compareGrades(a: string, b: string): number {
+  const ma = GRADE_PARTS.exec(a.trim());
+  const mb = GRADE_PARTS.exec(b.trim());
+  if (ma && mb && ma[1].toLowerCase() === mb[1].toLowerCase()) {
+    const numDiff = Number(ma[2]) - Number(mb[2]);
+    if (numDiff !== 0) return numDiff;
+    const sa = SUFFIX_ORDER[ma[3].toLowerCase()];
+    const sb = SUFFIX_ORDER[mb[3].toLowerCase()];
+    if (sa !== undefined && sb !== undefined && sa !== sb) return sa - sb;
+  }
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+/** Scale grouping key: board grades (`kilter`) share one scale; gym scales are per location. */
+function scaleKey(activity: string, location: string): string {
+  return activity === 'kilter' ? 'kilter' : `${activity}\0${location}`;
+}
+
+interface ScaleBaseline {
+  /** Parsed numeric max if grades in this scale share one parsed family, else null. */
+  family: ParsedGrade['family'] | null;
+  maxValue: number;
+  /** Ordered rank fallback for arbitrary custom grade labels. */
+  ranks: Map<string, number>;
+  maxRank: number;
+}
+
+export interface GradeBaseline {
+  scales: Map<string, ScaleBaseline>;
+  /** Reference median session load over the recent 8 weeks (`null` if < 3 sessions). */
+  recentMedianLoad: number | null;
+}
+
 /**
- * Whether an attempt counts as "hard": everything except an untagged `flash` or `onsight`.
+ * Builds the current recent-max grade baseline per `(activity, location)` (and globally for
+ * `kilter`), anchored to max **sent** grade in the last 12 weeks (falling back to all-time sent,
+ * then all-time attempted). Measuring every session against this current baseline lets old
+ * sessions naturally drop to deload level as you improve.
  */
-export function isHardAttempt(attempt: Attempt): boolean {
-  const easyFirstGo = attempt.outcome === 'flash' || attempt.outcome === 'onsight';
-  const hasHardTags = Array.isArray(attempt.hard) && attempt.hard.length > 0;
-  return !easyFirstGo || hasHardTags;
+export function buildGradeBaseline(
+  sessions: readonly Session[],
+  now = new Date(),
+  cfg: AppConfig = config,
+): GradeBaseline {
+  let latestMs = now.getTime();
+  for (const s of sessions) {
+    const t = Date.parse(s.startedAt);
+    if (t > latestMs) latestMs = t;
+  }
+  const cutoffMs = latestMs - BASELINE_DAYS * DAY_MS;
+
+  interface Bucket {
+    allGrades: Set<string>;
+    recentSent: string[];
+    allSent: string[];
+    allAttempted: string[];
+  }
+  const buckets = new Map<string, Bucket>();
+
+  for (const s of sessions) {
+    const sMs = Date.parse(s.startedAt);
+    const recent = sMs >= cutoffMs;
+    for (const a of s.attempts) {
+      const grade = getField(a, 'grade');
+      if (!grade) continue;
+      const key = scaleKey(a.activity, s.location);
+      let b = buckets.get(key);
+      if (!b) {
+        b = { allGrades: new Set(), recentSent: [], allSent: [], allAttempted: [] };
+        buckets.set(key, b);
+      }
+      b.allGrades.add(grade);
+      b.allAttempted.push(grade);
+      if (outcomeCategory(a.outcome, cfg) === 'success') {
+        b.allSent.push(grade);
+        if (recent) b.recentSent.push(grade);
+      }
+    }
+  }
+
+  const scales = new Map<string, ScaleBaseline>();
+  for (const [key, b] of buckets.entries()) {
+    const ordered = [...b.allGrades].sort(compareGrades);
+    const ranks = new Map(ordered.map((g, idx) => [g, idx]));
+    const parsedAll = ordered.map((g) => parseGradeValue(g));
+    const firstFamily = parsedAll[0]?.family ?? null;
+    const uniformFamily =
+      firstFamily !== null && parsedAll.every((p) => p !== null && p.family === firstFamily)
+        ? firstFamily
+        : null;
+
+    const pool =
+      b.recentSent.length > 0 ? b.recentSent : b.allSent.length > 0 ? b.allSent : b.allAttempted;
+
+    let maxRank = 0;
+    let maxValue = 0;
+    if (uniformFamily !== null) {
+      maxValue = Math.max(...pool.map((g) => parseGradeValue(g)!.value));
+    } else {
+      maxRank = Math.max(...pool.map((g) => ranks.get(g) ?? 0));
+    }
+
+    scales.set(key, { family: uniformFamily, maxValue, ranks, maxRank });
+  }
+
+  const base: GradeBaseline = { scales, recentMedianLoad: null };
+
+  // Compute recent 8-week median load for the Home baseline reference line.
+  const loadCutoffMs = latestMs - 56 * DAY_MS;
+  const recentLoads = sessions
+    .filter((s) => s.attempts.length > 0 && Date.parse(s.startedAt) >= loadCutoffMs)
+    .map((s) => computeSessionLoad(s, base, cfg).load)
+    .sort((a, b) => a - b);
+
+  if (recentLoads.length >= 3) {
+    const mid = Math.floor(recentLoads.length / 2);
+    const med =
+      recentLoads.length % 2 === 1
+        ? recentLoads[mid]
+        : (recentLoads[mid - 1] + recentLoads[mid]) / 2;
+    base.recentMedianLoad = round1(med);
+  }
+
+  return base;
+}
+
+function gradeDelta(attempt: Attempt, location: string, baseline: GradeBaseline): number {
+  const grade = getField(attempt, 'grade');
+  if (!grade) return 0;
+  const scale = baseline.scales.get(scaleKey(attempt.activity, location));
+  if (!scale) return 0;
+  if (scale.family !== null) {
+    const parsed = parseGradeValue(grade);
+    if (parsed && parsed.family === scale.family) return parsed.value - scale.maxValue;
+  }
+  const rank = scale.ranks.get(grade);
+  return rank !== undefined ? rank - scale.maxRank : 0;
+}
+
+/**
+ * Exponential grade weight relative to current recent max:
+ * `0` (at max) -> `1.0`, `-1` -> `0.5`, `-2` -> `0.25`, `-3` -> `0.125`;
+ * projecting above max scales up smoothly to `MAX_GRADE_FACTOR` (`1.5`).
+ */
+export function gradeFactor(delta: number): number {
+  return Math.min(MAX_GRADE_FACTOR, Math.pow(2, delta));
+}
+
+export interface AttemptEffort {
+  /** Contribution to session Load (activity-weighted exponential grade work). */
+  load: number;
+  /** Grade-level difficulty (`1.0` = current max, `0.5` = 1 grade below, `> 1.0` = projecting). */
+  difficulty: number;
+}
+
+/**
+ * Computes an attempt's Load and Difficulty relative to the current recent max:
+ * - `onsight`/`flash`/`send`: `1.0 × g(Δ)` at full grade difficulty;
+ * - `fail`: `0.8 × g(Δ)` at full grade difficulty;
+ * - `working` with tags (worked a crux): `0.5 × g(Δ)` at full grade difficulty;
+ * - `working` without tags (checking holds / slow rehearsal): `0.25 × g(Δ)` and low difficulty.
+ */
+export function attemptEffort(
+  attempt: Attempt,
+  location: string,
+  baseline: GradeBaseline,
+  cfg: AppConfig = config,
+): AttemptEffort {
+  const g = gradeFactor(gradeDelta(attempt, location, baseline));
+  const w = attemptWeight(attempt.activity);
+  const cat = outcomeCategory(attempt.outcome, cfg);
+  if (cat === 'success') {
+    return { load: w * g, difficulty: g };
+  }
+  if (cat === 'failure') {
+    return { load: w * 0.8 * g, difficulty: g };
+  }
+  const hasTags = Array.isArray(attempt.tags) && attempt.tags.length > 0;
+  if (hasTags) {
+    return { load: w * 0.5 * g, difficulty: g };
+  }
+  return { load: w * 0.25 * g, difficulty: 0.25 * g };
+}
+
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+export function computeSessionLoad(
+  session: Session,
+  baseline: GradeBaseline,
+  cfg: AppConfig = config,
+): { load: number; difficultyPct: number } {
+  if (session.attempts.length === 0) return { load: 0, difficultyPct: 0 };
+  let totalLoad = 0;
+  let weightedDifficulty = 0;
+  for (const a of session.attempts) {
+    const e = attemptEffort(a, session.location, baseline, cfg);
+    totalLoad += e.load;
+    weightedDifficulty += e.load * e.difficulty;
+  }
+  const difficulty = totalLoad > 0 ? weightedDifficulty / totalLoad : 0;
+  return {
+    load: round1(totalLoad),
+    difficultyPct: Math.round(difficulty * 100),
+  };
 }
 
 export interface OutcomeMix {
@@ -69,33 +344,6 @@ export function formatDuration(minutes: number | null): string {
   const m = minutes % 60;
   if (h === 0) return `${m}m`;
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
-}
-
-const GRADE_PARTS = /^([a-zA-Z]*)(\d+)(.*)$/;
-const SUFFIX_ORDER: Record<string, number> = {
-  '-': -1,
-  '': 0,
-  '+': 1,
-  a: 10,
-  'a+': 11,
-  b: 20,
-  'b+': 21,
-  c: 30,
-  'c+': 31,
-};
-
-/** Natural grade comparator handling numeric, UIAA (`6-`/`6`/`6+`), French (`6a`/`6a+`), V-grades. */
-export function compareGrades(a: string, b: string): number {
-  const ma = GRADE_PARTS.exec(a.trim());
-  const mb = GRADE_PARTS.exec(b.trim());
-  if (ma && mb && ma[1].toLowerCase() === mb[1].toLowerCase()) {
-    const numDiff = Number(ma[2]) - Number(mb[2]);
-    if (numDiff !== 0) return numDiff;
-    const sa = SUFFIX_ORDER[ma[3].toLowerCase()];
-    const sb = SUFFIX_ORDER[mb[3].toLowerCase()];
-    if (sa !== undefined && sb !== undefined && sa !== sb) return sa - sb;
-  }
-  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 }
 
 export interface GradeSpreadItem {
@@ -147,17 +395,17 @@ export function computeGradeSpread(
   });
 }
 
-export interface HardTagCount {
+export interface TagCount {
   tag: string;
   count: number;
 }
 
-/** Most frequent "what was hard" tags across attempts, descending by count then recency. */
-export function topHardTags(attempts: readonly Attempt[], limit = 6): HardTagCount[] {
+/** Most frequent tags across attempts, descending by count then recency. */
+export function topTags(attempts: readonly Attempt[], limit = 6): TagCount[] {
   const stats = new Map<string, { count: number; lastIndex: number }>();
   attempts.forEach((a, i) => {
-    if (!a.hard) return;
-    for (const tag of a.hard) {
+    if (!a.tags) return;
+    for (const tag of a.tags) {
       const prev = stats.get(tag);
       stats.set(tag, { count: (prev?.count ?? 0) + 1, lastIndex: i });
     }
@@ -170,42 +418,38 @@ export function topHardTags(attempts: readonly Attempt[], limit = 6): HardTagCou
 
 export interface SessionStats {
   tries: number;
-  weightedVolume: number;
-  hardCount: number;
-  hardPct: number;
+  /** Grade-weighted total training output relative to current recent max. */
+  load: number;
+  /** Load-weighted grade difficulty as % of current recent max (`100` = at max). */
+  difficultyPct: number;
   durationMinutes: number | null;
   mix: OutcomeMix;
   gradeSpread: ActivityGradeSpread[];
-  hardTags: HardTagCount[];
+  tags: TagCount[];
   activities: string[];
 }
 
-export function computeSessionStats(session: Session, cfg: AppConfig = config): SessionStats {
-  const tries = session.attempts.length;
-  let weightedVolume = 0;
-  let hardCount = 0;
-  for (const a of session.attempts) {
-    weightedVolume += attemptWeight(a.activity);
-    if (isHardAttempt(a)) hardCount++;
-  }
-  const hardPct = tries > 0 ? Math.round((hardCount / tries) * 100) : 0;
+export function computeSessionStats(
+  session: Session,
+  baseline?: GradeBaseline,
+  cfg: AppConfig = config,
+): SessionStats {
+  const base = baseline ?? buildGradeBaseline([session], new Date(), cfg);
+  const { load, difficultyPct } = computeSessionLoad(session, base, cfg);
   return {
-    tries,
-    weightedVolume,
-    hardCount,
-    hardPct,
+    tries: session.attempts.length,
+    load,
+    difficultyPct,
     durationMinutes: sessionDurationMinutes(session),
     mix: computeOutcomeMix(session.attempts),
     gradeSpread: computeGradeSpread(session.attempts, cfg),
-    hardTags: topHardTags(session.attempts),
+    tags: topTags(session.attempts),
     activities: sessionActivities(session, cfg),
   };
 }
 
 export type PeriodRange = '4w' | '8w' | 'all';
 export const PERIOD_RANGES: readonly PeriodRange[] = ['4w', '8w', 'all'];
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface TimelinePoint {
   sessionId: string;
@@ -214,8 +458,8 @@ export interface TimelinePoint {
   x: number;
   dateLabel: string;
   location: string;
-  hardPct: number;
-  volume: number;
+  load: number;
+  difficultyPct: number;
   tries: number;
   after?: Rating;
 }
@@ -230,14 +474,17 @@ export interface PeriodTimeline {
   startMs: number;
   endMs: number;
   points: TimelinePoint[];
-  maxVolume: number;
+  maxLoad: number;
+  maxDifficultyPct: number;
+  recentMedianLoad: number | null;
   ticks: TimelineTick[];
-  hardTags: HardTagCount[];
+  tags: TagCount[];
 }
 
 /**
- * Computes aligned Intensity (`% hard`) and Volume timeline points over real calendar time for
- * the selected window (`4w`, `8w`, or `all`), plus top hard tags in that window.
+ * Computes aligned Difficulty (`% max`) and Load timeline points over real calendar time for
+ * the selected window (`4w`, `8w`, or `all`), anchored to the current recent max across all
+ * sessions so progression and deloads are visible together.
  */
 export function computePeriodTimeline(
   sessions: readonly Session[],
@@ -245,6 +492,7 @@ export function computePeriodTimeline(
   now = new Date(),
   cfg: AppConfig = config,
 ): PeriodTimeline {
+  const baseline = buildGradeBaseline(sessions, now, cfg);
   const nonEmpty = sessions
     .filter((s) => s.attempts.length > 0)
     .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
@@ -269,24 +517,29 @@ export function computePeriodTimeline(
     range === 'all' ? nonEmpty : nonEmpty.filter((s) => Date.parse(s.startedAt) >= startMs);
 
   const windowAttempts: Attempt[] = [];
-  let maxVolume = 0;
+  let maxLoad = baseline.recentMedianLoad ?? 0;
+  let peakDifficulty = 100;
   const points: TimelinePoint[] = inWindow.map((s) => {
-    const stats = computeSessionStats(s, cfg);
+    const stats = computeSessionStats(s, baseline, cfg);
     const ts = Date.parse(s.startedAt);
     windowAttempts.push(...s.attempts);
-    if (stats.weightedVolume > maxVolume) maxVolume = stats.weightedVolume;
+    if (stats.load > maxLoad) maxLoad = stats.load;
+    if (stats.difficultyPct > peakDifficulty) peakDifficulty = stats.difficultyPct;
     return {
       sessionId: s.id,
       timestamp: ts,
       x: Math.max(0, Math.min(1, (ts - startMs) / span)),
       dateLabel: formatDay(s.startedAt),
       location: s.location,
-      hardPct: stats.hardPct,
-      volume: stats.weightedVolume,
+      load: stats.load,
+      difficultyPct: stats.difficultyPct,
       tries: stats.tries,
       after: s.after,
     };
   });
+
+  // Round Difficulty ceiling cleanly to multiples of 25% (at least 100%).
+  const maxDifficultyPct = Math.max(100, Math.ceil(peakDifficulty / 25) * 25);
 
   // 4 evenly spaced calendar ticks along [startMs, endMs].
   const tickCount = 4;
@@ -302,8 +555,10 @@ export function computePeriodTimeline(
     startMs,
     endMs,
     points,
-    maxVolume,
+    maxLoad,
+    maxDifficultyPct,
+    recentMedianLoad: baseline.recentMedianLoad,
     ticks,
-    hardTags: topHardTags(windowAttempts, 6),
+    tags: topTags(windowAttempts, 6),
   };
 }

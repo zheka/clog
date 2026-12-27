@@ -9,7 +9,7 @@ const attemptInput: AttemptInput = {
   activity: 'boulder',
   outcome: 'send',
   fields: { grade: 'v5' },
-  hard: ['crimp'],
+  tags: ['crimp'],
 };
 
 /** One place to save to, shared by every store (window) created on it. */
@@ -82,7 +82,7 @@ describe('store', () => {
       activity: 'boulder',
       grade: 'v5',
       outcome: 'send',
-      hard: ['crimp'],
+      tags: ['crimp'],
     });
 
     expect(

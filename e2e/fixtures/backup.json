@@ -22,7 +22,7 @@
           "activity": "boulder",
           "grade": "6",
           "outcome": "send",
-          "hard": ["crimp"]
+          "tags": ["crimp"]
         },
         {
           "id": "9531985d-5d9d-c9f8-1818-e811892f902b",
@@ -30,7 +30,7 @@
           "activity": "boulder",
           "grade": "6",
           "outcome": "fail",
-          "hard": ["body tension", "footwork"]
+          "tags": ["body tension", "footwork"]
         },
         {
           "id": "36f675cc-81e7-4ef5-e8e2-5d940ed90475",
@@ -38,7 +38,7 @@
           "activity": "boulder",
           "grade": "7",
           "outcome": "fail",
-          "hard": ["power", "sloper"]
+          "tags": ["power", "sloper"]
         },
         {
           "id": "6b0d549b-6f03-675a-1600-a35a099950d8",
@@ -46,7 +46,7 @@
           "activity": "boulder",
           "grade": "7",
           "outcome": "fail",
-          "hard": ["coordination", "pinch"]
+          "tags": ["coordination", "pinch"]
         },
         {
           "id": "8d116ece-1738-f7d9-3d9c-172411e20b8f",
@@ -54,7 +54,7 @@
           "activity": "boulder",
           "grade": "6",
           "outcome": "flash",
-          "hard": ["heel hook", "endurance"]
+          "tags": ["heel hook", "endurance"]
         }
       ]
     },
@@ -80,7 +80,7 @@
           "angle": "40",
           "grade": "v5",
           "outcome": "fail",
-          "hard": ["crimp"]
+          "tags": ["crimp"]
         },
         {
           "id": "0fd630f1-f29d-0da9-953f-48f1a09f76b5",
@@ -88,7 +88,7 @@
           "activity": "boulder",
           "grade": "6",
           "outcome": "fail",
-          "hard": ["power"]
+          "tags": ["power"]
         },
         {
           "id": "0cb1e29c-658c-da14-95e6-0af593bd04cf",
@@ -120,7 +120,7 @@
           "activity": "route",
           "grade": "7-",
           "outcome": "fail",
-          "hard": ["pumped"]
+          "tags": ["pumped"]
         },
         {
           "id": "92276658-1e27-a1c0-8a6a-63ec24ede6a4",
@@ -128,7 +128,7 @@
           "activity": "route",
           "grade": "7-",
           "outcome": "working",
-          "hard": ["crimp"]
+          "tags": ["crimp"]
         }
       ]
     }

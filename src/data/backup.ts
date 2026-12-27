@@ -175,24 +175,22 @@ export function validateBackup(data: unknown, cfg: AppConfig = config): string[]
         }
       }
 
-      if ('hard' in a && a.hard !== undefined) {
-        if (!Array.isArray(a.hard)) {
-          problems.push(`${aLabel}: hard must be a list of tags`);
-        } else if (a.hard.length === 0) {
-          problems.push(`${aLabel}: hard must not be empty (omit when empty)`);
+      if ('tags' in a && a.tags !== undefined) {
+        if (!Array.isArray(a.tags)) {
+          problems.push(`${aLabel}: tags must be a list of tags`);
+        } else if (a.tags.length === 0) {
+          problems.push(`${aLabel}: tags must not be empty (omit when empty)`);
         } else {
           const seenTags = new Set<string>();
-          for (const tag of a.hard) {
+          for (const tag of a.tags) {
             if (typeof tag !== 'string' || tag === '') {
-              problems.push(
-                `${aLabel}: hard tag must be non-empty text (got ${JSON.stringify(tag)})`,
-              );
+              problems.push(`${aLabel}: tag must be non-empty text (got ${JSON.stringify(tag)})`);
             } else if (normalizeName(tag) !== tag) {
               problems.push(
-                `${aLabel}: hard tag "${tag}" is not normalised (expected "${normalizeName(tag)}")`,
+                `${aLabel}: tag "${tag}" is not normalised (expected "${normalizeName(tag)}")`,
               );
             } else if (seenTags.has(tag)) {
-              problems.push(`${aLabel}: duplicate hard tag "${tag}"`);
+              problems.push(`${aLabel}: duplicate tag "${tag}"`);
             } else {
               seenTags.add(tag);
             }

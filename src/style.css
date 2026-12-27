@@ -16,7 +16,7 @@
   --chip-border: #4a5568;
   /* Narrowest a chip gets, so short values (a one-digit grade) are still easy to tap */
   --chip-min-width: 64px;
-  /* Shared by every chip (fields, location, hard tags, outcomes), so they can't drift apart */
+  /* Shared by every chip (fields, location, tags, outcomes), so they can't drift apart */
   --chip-height: 48px;
   --chip-radius: 24px;
   --chip-font-size: 1rem;
@@ -261,7 +261,7 @@ main {
   font-size: 11px;
 }
 
-.svg-intensity-line {
+.svg-difficulty-line {
   fill: none;
   stroke: var(--primary);
   stroke-width: 2;
@@ -269,21 +269,40 @@ main {
   stroke-linecap: round;
 }
 
-.svg-intensity-dot {
+.svg-ref-line {
+  stroke: var(--text-muted);
+  stroke-width: 0.9;
+  stroke-dasharray: 4 3;
+  opacity: 0.7;
+}
+
+.svg-difficulty-dot {
   fill: var(--primary);
   stroke: var(--card-bg);
   stroke-width: 1.5;
   cursor: pointer;
 }
 
-.svg-volume-bar {
+.svg-difficulty-dot.after--1 {
+  fill: var(--success);
+}
+
+.svg-difficulty-dot.after-0 {
+  fill: var(--primary);
+}
+
+.svg-difficulty-dot.after-1 {
+  fill: var(--failure);
+}
+
+.svg-load-bar {
   fill: var(--send);
   opacity: 0.85;
   cursor: pointer;
 }
 
-.period-hard-tags,
-.session-hard-tags {
+.period-tags,
+.session-tags {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -291,12 +310,12 @@ main {
   font-size: 0.78rem;
 }
 
-.period-hard-label {
+.period-tags-label {
   color: var(--text-muted);
   font-weight: 600;
 }
 
-.hard-tag-summary {
+.tag-summary {
   background: var(--input-bg);
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -304,7 +323,7 @@ main {
   color: var(--text);
 }
 
-.hard-tag-count {
+.tag-count {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -535,47 +554,70 @@ main {
   font-variant-numeric: tabular-nums;
 }
 
-/* Rating toggle pickers (Before / After) */
+/* Rating toggle buttons (Before / After): distinct pill buttons */
 .rating-picker {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-  background: var(--card-bg);
-  padding: 4px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
+  gap: 8px;
 }
 
 .rating-btn {
-  background: transparent;
-  border: none;
-  color: var(--text-muted);
-  padding: 10px 6px;
-  font-size: 0.85rem;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  min-height: 44px;
+  padding: 10px 8px;
+  font-size: 0.9rem;
   font-weight: 600;
-  border-radius: 6px;
+  border-radius: 10px;
   cursor: pointer;
   text-align: center;
   transition: all 0.15s ease;
 }
 
+.rating-btn:active {
+  transform: scale(0.97);
+}
+
 .rating-btn.active {
   background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.rating-btn.active.before--1 {
+  background: var(--warn);
+  border-color: var(--warn);
+  color: #121214;
+}
+
+.rating-btn.active.before-0 {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.rating-btn.active.before-1 {
+  background: var(--success);
+  border-color: var(--success);
   color: #fff;
 }
 
 .rating-btn.active.after--1 {
   background: var(--success);
+  border-color: var(--success);
   color: #fff;
 }
 
 .rating-btn.active.after-0 {
-  background: var(--work);
+  background: var(--primary);
+  border-color: var(--primary);
   color: #fff;
 }
 
 .rating-btn.active.after-1 {
   background: var(--failure);
+  border-color: var(--failure);
   color: #fff;
 }
 
@@ -665,13 +707,13 @@ main {
   color: var(--work);
 }
 
-.attempt-hard-tags {
+.attempt-tags {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
 
-.hard-tag-badge {
+.tag-badge {
   font-size: 0.75rem;
   color: var(--text-muted);
   background: var(--input-bg);
@@ -1020,12 +1062,40 @@ input[type='number']:focus {
   background: var(--primary);
 }
 
-.chip-small.hard-selected {
-  background: rgba(59, 130, 246, 0.25);
-  border-color: var(--primary);
+.selected-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.chip-small.new-hard-chip {
+.selected-tag-chip {
+  background: rgba(59, 130, 246, 0.22);
+  border: 1px solid var(--primary);
+  color: var(--text);
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.selected-tag-chip:active {
+  background: rgba(59, 130, 246, 0.35);
+}
+
+.selected-tag-remove {
+  color: var(--text-muted);
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.chip-small.new-tag-chip {
   background: rgba(59, 130, 246, 0.15);
   border-color: var(--primary);
   color: var(--primary);

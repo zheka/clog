@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { config, findActivity, outcomeCategory } from '../config';
 import { getField } from '../core/attempt';
 import { AFTER_LABELS, BEFORE_LABELS, formatDay, formatTime } from '../core/sessions';
-import { computeSessionStats, formatDuration } from '../core/stats';
+import { buildGradeBaseline, computeSessionStats, formatDuration } from '../core/stats';
 import { suggestLocations } from '../core/suggestions';
 import { cleanText } from '../core/text';
 import { RATINGS, type Attempt, type Rating, type Session } from '../core/types';
@@ -147,7 +147,8 @@ export function SessionScreen({
 
   const query = typedLocation ? locationText : '';
   const locationChips = suggestLocations(sessions, query, config.maxChips);
-  const stats = session ? computeSessionStats(session) : null;
+  const baseline = session ? buildGradeBaseline(sessions) : undefined;
+  const stats = session ? computeSessionStats(session, baseline) : null;
   const isMixed = (stats?.activities.length ?? 0) > 1;
 
   const summaryParts = [cleanText(locationText) || 'New session', formatDay(startedAt)];
@@ -207,7 +208,7 @@ export function SessionScreen({
                 <button
                   key={r}
                   type="button"
-                  class={before === r ? 'rating-btn active' : 'rating-btn'}
+                  class={before === r ? `rating-btn active before-${r}` : 'rating-btn'}
                   data-rating={String(r)}
                   aria-pressed={before === r}
                   onClick={() => toggleBefore(r)}
@@ -261,16 +262,14 @@ export function SessionScreen({
           <>
             <div class="stats-headline">
               <div class="stat-metric">
-                <span class="stat-value">
-                  {stats.tries} {stats.tries === 1 ? 'try' : 'tries'}
-                </span>
+                <span class="stat-value">{stats.load}</span>
                 <span class="stat-label">
-                  {stats.weightedVolume !== stats.tries ? `vol ${stats.weightedVolume}` : 'volume'}
+                  load · {stats.tries} {stats.tries === 1 ? 'try' : 'tries'}
                 </span>
               </div>
               <div class="stat-metric">
-                <span class="stat-value">{stats.hardPct}%</span>
-                <span class="stat-label">{stats.hardCount} hard</span>
+                <span class="stat-value">{stats.difficultyPct}%</span>
+                <span class="stat-label">of max</span>
               </div>
               <div class="stat-metric">
                 <span class="stat-value">{formatDuration(stats.durationMinutes)}</span>
@@ -293,11 +292,11 @@ export function SessionScreen({
               </div>
             )}
 
-            {stats.hardTags.length > 0 && (
-              <div id="sessionHardTags" class="session-hard-tags">
-                {stats.hardTags.map(({ tag, count }) => (
-                  <span key={tag} class="hard-tag-summary">
-                    {tag} <span class="hard-tag-count">{count}</span>
+            {stats.tags.length > 0 && (
+              <div id="sessionTags" class="session-tags">
+                {stats.tags.map(({ tag, count }) => (
+                  <span key={tag} class="tag-summary">
+                    {tag} <span class="tag-count">{count}</span>
                   </span>
                 ))}
               </div>
@@ -333,7 +332,7 @@ function AttemptCard({ attempt, showActivity, onClick }: CardProps) {
   const fields = (findActivity(attempt.activity)?.fields ?? []).filter((f) =>
     Boolean(getField(attempt, f)),
   );
-  const hard = attempt.hard ?? [];
+  const tags = attempt.tags ?? [];
   return (
     <button type="button" class="attempt-card" data-attempt-id={attempt.id} onClick={onClick}>
       <div class="attempt-main-row">
@@ -350,10 +349,10 @@ function AttemptCard({ attempt, showActivity, onClick }: CardProps) {
           {attempt.outcome}
         </span>
       </div>
-      {hard.length > 0 && (
-        <div class="attempt-hard-tags">
-          {hard.map((tag) => (
-            <span key={tag} class="hard-tag-badge">
+      {tags.length > 0 && (
+        <div class="attempt-tags">
+          {tags.map((tag) => (
+            <span key={tag} class="tag-badge">
               {tag}
             </span>
           ))}

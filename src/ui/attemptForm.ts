@@ -27,9 +27,9 @@ export function createAttemptForm(store: Store) {
   const typed = signal<Record<string, boolean>>({});
   /** Kind picker bar: starts collapsed to the most recent attempt's kind. */
   const kindOpen = signal(false);
-  /** Selected normalised "what was hard" tags; always starts empty on a new attempt. */
-  const hardTags = signal<string[]>([]);
-  const hardText = signal('');
+  /** Selected normalised attempt tags; always starts empty on a new attempt. */
+  const tags = signal<string[]>([]);
+  const tagText = signal('');
   /** Highlighted among the outcome chips: the previous attempt's, or the edited attempt's. */
   const currentOutcome = signal<string | null>(null);
 
@@ -102,7 +102,7 @@ export function createAttemptForm(store: Store) {
   }
 
   function show() {
-    hardText.value = '';
+    tagText.value = '';
     openCount.value++;
     isOpen.value = true;
   }
@@ -138,7 +138,7 @@ export function createAttemptForm(store: Store) {
       activity.value =
         prev && findActivity(prev.activity) ? prev.activity : config.activities[0].name;
       fillFromAttempt(prev);
-      hardTags.value = [];
+      tags.value = [];
       currentOutcome.value = prev?.outcome ?? null;
       kindOpen.value = false;
       show();
@@ -154,7 +154,7 @@ export function createAttemptForm(store: Store) {
       editingId.value = attempt.id;
       activity.value = attempt.activity;
       fillFromAttempt(attempt);
-      hardTags.value = attempt.hard ? [...attempt.hard] : [];
+      tags.value = attempt.tags ? [...attempt.tags] : [];
       currentOutcome.value = attempt.outcome;
       kindOpen.value = false;
       show();
@@ -186,25 +186,25 @@ export function createAttemptForm(store: Store) {
     kindOpen.value = !kindOpen.value;
   }
 
-  function toggleHardTag(tag: string) {
+  function toggleTag(tag: string) {
     const norm = normalizeName(tag);
     if (!norm) return;
-    const current = hardTags.value;
+    const current = tags.value;
     if (current.includes(norm)) {
-      hardTags.value = current.filter((t) => t !== norm);
+      tags.value = current.filter((t) => t !== norm);
     } else {
-      hardTags.value = [...current, norm];
-      hardText.value = '';
+      tags.value = [...current, norm];
+      tagText.value = '';
     }
   }
 
-  function addHardTag(raw: string) {
+  function addTag(raw: string) {
     const norm = normalizeName(raw);
     if (!norm) return;
-    if (!hardTags.value.includes(norm)) {
-      hardTags.value = [...hardTags.value, norm];
+    if (!tags.value.includes(norm)) {
+      tags.value = [...tags.value, norm];
     }
-    hardText.value = '';
+    tagText.value = '';
   }
 
   function logAttempt(outcome: string) {
@@ -218,7 +218,7 @@ export function createAttemptForm(store: Store) {
       activity: activity.value,
       outcome,
       fields,
-      hard: hardTags.value,
+      tags: tags.value,
     };
     const eid = editingId.value;
     closeAfter(
@@ -244,8 +244,8 @@ export function createAttemptForm(store: Store) {
     values,
     typed,
     kindOpen,
-    hardTags,
-    hardText,
+    tags,
+    tagText,
     currentOutcome,
     fieldNames,
     availableOutcomes,
@@ -260,8 +260,8 @@ export function createAttemptForm(store: Store) {
     switchActivity,
     setField,
     toggleKind,
-    toggleHardTag,
-    addHardTag,
+    toggleTag,
+    addTag,
     logAttempt,
     deleteAttempt,
   };

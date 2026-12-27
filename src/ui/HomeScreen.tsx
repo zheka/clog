@@ -1,6 +1,12 @@
 import { useState } from 'preact/hooks';
 import { AFTER_LABELS, formatDay } from '../core/sessions';
-import { computeSessionStats, formatDuration, type PeriodRange } from '../core/stats';
+import {
+  buildGradeBaseline,
+  computeSessionStats,
+  formatDuration,
+  type GradeBaseline,
+  type PeriodRange,
+} from '../core/stats';
 import type { Session } from '../core/types';
 import { OutcomeMixBar } from './OutcomeMixBar';
 import { PeriodGraph } from './PeriodGraph';
@@ -29,6 +35,7 @@ export function HomeScreen({ sessions, onOpenSession }: Props) {
     );
   }
 
+  const baseline = buildGradeBaseline(sessions);
   const newestFirst = [...sessions].reverse();
 
   return (
@@ -42,21 +49,37 @@ export function HomeScreen({ sessions, onOpenSession }: Props) {
 
       <section id="sessionList" class="session-list" aria-label="Recent sessions">
         {newestFirst.map((session) => (
-          <SessionRow key={session.id} session={session} onOpen={() => onOpenSession(session.id)} />
+          <SessionRow
+            key={session.id}
+            session={session}
+            baseline={baseline}
+            onOpen={() => onOpenSession(session.id)}
+          />
         ))}
       </section>
     </div>
   );
 }
 
-function SessionRow({ session, onOpen }: { session: Session; onOpen: () => void }) {
-  const stats = computeSessionStats(session);
+function SessionRow({
+  session,
+  baseline,
+  onOpen,
+}: {
+  session: Session;
+  baseline: GradeBaseline;
+  onOpen: () => void;
+}) {
+  const stats = computeSessionStats(session, baseline);
   const duration = formatDuration(stats.durationMinutes);
   const metaParts: string[] = [];
   if (stats.activities.length > 0) metaParts.push(stats.activities.join(' + '));
   if (duration !== '—') metaParts.push(duration);
   metaParts.push(`${stats.tries} ${stats.tries === 1 ? 'try' : 'tries'}`);
-  if (stats.tries > 0) metaParts.push(`${stats.hardPct}% hard`);
+  if (stats.tries > 0) {
+    metaParts.push(`load ${stats.load}`);
+    metaParts.push(`${stats.difficultyPct}% max`);
+  }
 
   const unfinished = session.after === undefined;
 

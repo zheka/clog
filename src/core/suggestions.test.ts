@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   fieldCandidates,
-  hardTagCandidates,
   locationCandidates,
   rankByQuery,
   suggestFieldValues,
-  suggestHardTags,
   suggestLocations,
+  suggestTags,
+  tagCandidates,
 } from './suggestions';
 import { makeAttempt, makeSession } from './test-helpers';
 
@@ -69,19 +69,19 @@ describe('fieldCandidates / suggestFieldValues', () => {
   });
 });
 
-describe('hardTagCandidates / suggestHardTags', () => {
+describe('tagCandidates / suggestTags', () => {
   const sessions = [
     makeSession({
       attempts: [
-        makeAttempt({ activity: 'route', hard: ['pumped'] }),
-        makeAttempt({ activity: 'boulder', hard: ['crimp', 'power'] }),
-        makeAttempt({ activity: 'boulder', hard: ['body tension'] }),
+        makeAttempt({ activity: 'route', tags: ['pumped'] }),
+        makeAttempt({ activity: 'boulder', tags: ['crimp', 'power'] }),
+        makeAttempt({ activity: 'boulder', tags: ['body tension'] }),
       ],
     }),
   ];
 
   it('derives tags by recency: same activity first, then any activity', () => {
-    expect(hardTagCandidates(sessions, 'boulder')).toEqual([
+    expect(tagCandidates(sessions, 'boulder')).toEqual([
       'body tension',
       'crimp',
       'power',
@@ -89,13 +89,13 @@ describe('hardTagCandidates / suggestHardTags', () => {
     ]);
   });
 
-  it('keeps selected tags at front and filters unselected with no backfill', () => {
-    expect(suggestHardTags(sessions, 'boulder', '', ['power'], 3)).toEqual([
-      'power',
+  it('excludes already selected tags and filters remaining with no backfill', () => {
+    expect(suggestTags(sessions, 'boulder', '', ['power'], 3)).toEqual([
       'body tension',
       'crimp',
+      'pumped',
     ]);
-    expect(suggestHardTags(sessions, 'boulder', 'pu', ['power'], 8)).toEqual(['power', 'pumped']);
-    expect(suggestHardTags(sessions, 'boulder', 'zzz', ['power'], 8)).toEqual(['power']);
+    expect(suggestTags(sessions, 'boulder', 'pu', ['power'], 8)).toEqual(['pumped']);
+    expect(suggestTags(sessions, 'boulder', 'zzz', ['power'], 8)).toEqual([]);
   });
 });

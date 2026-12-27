@@ -108,17 +108,17 @@ export function suggestFieldValues(
 }
 
 /**
- * Candidate "what was hard" tags derived from attempts by recency:
+ * Candidate tags derived from attempts by recency:
  * Pool 1: used with this activity; Pool 2: used with any activity.
  */
-export function hardTagCandidates(sessions: readonly Session[], activity: string): string[] {
+export function tagCandidates(sessions: readonly Session[], activity: string): string[] {
   const entries = newestAttempts(sessions);
   const pools: Pool[] = [({ attempt }) => attempt.activity === activity, () => true];
   const values: string[] = [];
   const seen = new Set<string>();
   for (const inPool of pools) {
     for (const entry of entries) {
-      const tags = entry.attempt.hard;
+      const tags = entry.attempt.tags;
       if (!tags || !inPool(entry)) continue;
       for (const tag of tags) {
         if (!tag || seen.has(tag)) continue;
@@ -131,10 +131,10 @@ export function hardTagCandidates(sessions: readonly Session[], activity: string
 }
 
 /**
- * Chips for "what was hard": selected tags always stay visible at the front of the row,
- * followed by matching history candidates (no backfill while typing).
+ * Chips for attempt tags: unselected history candidates (same activity first, then any),
+ * filtered while typing with no backfill. Selected tags are shown separately above the input.
  */
-export function suggestHardTags(
+export function suggestTags(
   sessions: readonly Session[],
   activity: string,
   query: string,
@@ -142,8 +142,6 @@ export function suggestHardTags(
   limit: number,
 ): string[] {
   const selectedSet = new Set(selected);
-  const candidates = hardTagCandidates(sessions, activity).filter((t) => !selectedSet.has(t));
-  const ranked = rankByQuery(candidates, query, false);
-  const remaining = Math.max(0, limit - selected.length);
-  return [...selected, ...ranked.slice(0, remaining)];
+  const candidates = tagCandidates(sessions, activity).filter((t) => !selectedSet.has(t));
+  return rankByQuery(candidates, query, false).slice(0, limit);
 }

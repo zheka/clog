@@ -41,8 +41,8 @@ describe('validateConfig', () => {
     expect(problems({ fields: { grade: {}, location: {} } })).toEqual([
       'field "location": name is reserved',
     ]);
-    expect(problems({ fields: { grade: {}, hard: {} } })).toEqual([
-      'field "hard": name is reserved',
+    expect(problems({ fields: { grade: {}, tags: {} } })).toEqual([
+      'field "tags": name is reserved',
     ]);
     expect(problems({ fields: { grade: {}, updatedAt: {} } })).toHaveLength(2);
     expect(problems({ fields: { grade: {}, '2nd': {} } })).toHaveLength(1);
