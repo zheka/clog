@@ -1,8 +1,10 @@
 import { effect, signal, type ReadonlySignal, type Signal } from '@preact/signals';
 import type { FunctionComponent } from 'preact';
-import { formatDay, getActiveSession } from '../core/sessions';
+import { AFTER_LABELS, BEFORE_LABELS, formatDay, getActiveSession } from '../core/sessions';
+import { cleanText } from '../core/text';
 import type { Updates } from '../pwa';
 import type { Store } from '../store';
+import { Chevron } from './Chevron';
 import { reported } from './dom';
 import { HomeScreen } from './HomeScreen';
 import { Icon } from './Icon';
@@ -33,6 +35,9 @@ export interface Views {
   store: Store;
   route: ReadonlySignal<Route>;
   locationEmpty: Signal<boolean>;
+  detailsExpanded: ReadonlySignal<boolean>;
+  toggleDetails: () => void;
+  setLocationEmpty: (empty: boolean) => void;
   MenuSheet: FunctionComponent;
   AttemptSheet: FunctionComponent;
   openMenu: () => void;
@@ -67,6 +72,17 @@ export function createNavigation(store: Store) {
   const initial = createInitialRoute(store);
   const route = signal<Route>(initial);
   const locationEmpty = signal(false);
+
+  function sessionHasLocation(sessionId: string | null): boolean {
+    if (sessionId === null || store.status.peek().kind !== 'ready') return false;
+    const sess = store.state.peek().sessions.find((s) => s.id === sessionId);
+    return Boolean(cleanText(sess?.location ?? ''));
+  }
+
+  const detailsExpanded = signal(
+    initial.screen === 'session' &&
+      (initial.startExpanded || !sessionHasLocation(initial.sessionId)),
+  );
 
   // Whether the previous browser history entry is this app's Home screen (false on a fresh smart
   // launch into an active session, so tapping ← won't call history.back() and exit the app).
@@ -103,6 +119,7 @@ export function createNavigation(store: Store) {
   function goHome() {
     route.value = { screen: 'home' };
     locationEmpty.value = false;
+    detailsExpanded.value = false;
     if (hasHomeBack) {
       hasHomeBack = false;
       pendingBack = true;
@@ -115,12 +132,22 @@ export function createNavigation(store: Store) {
   function enterSession(next: Extract<Route, { screen: 'session' }>) {
     const wasSession = route.peek().screen === 'session';
     route.value = next;
+    detailsExpanded.value = next.startExpanded || !sessionHasLocation(next.sessionId);
     if (pendingBack) return; // popstate from the in-flight back() will push this route
     if (wasSession) {
       replaceHistory(next, hasHomeBack);
     } else {
       pushSessionHistory(next);
     }
+  }
+
+  function toggleDetails() {
+    detailsExpanded.value = !detailsExpanded.value || locationEmpty.value;
+  }
+
+  function setLocationEmpty(empty: boolean) {
+    locationEmpty.value = empty;
+    if (empty) detailsExpanded.value = true;
   }
 
   function promoteDraft(sessionId: string) {
@@ -194,6 +221,7 @@ export function createNavigation(store: Store) {
           startExpanded: false,
           draftStartedAt: sess.startedAt,
         };
+        detailsExpanded.value = !cleanText(sess.location);
         hasHomeBack = state.hasHomeBack;
         return;
       }
@@ -201,6 +229,7 @@ export function createNavigation(store: Store) {
       if (state.hasHomeBack) {
         route.value = { screen: 'home' };
         locationEmpty.value = false;
+        detailsExpanded.value = false;
         hasHomeBack = false;
         pendingBack = true;
         window.history.back();
@@ -210,6 +239,7 @@ export function createNavigation(store: Store) {
 
     route.value = { screen: 'home' };
     locationEmpty.value = false;
+    detailsExpanded.value = false;
     hasHomeBack = false;
   }
 
@@ -233,7 +263,18 @@ export function createNavigation(store: Store) {
     window.removeEventListener('popstate', onPopState);
   }
 
-  return { route, locationEmpty, goHome, openSession, openNewSession, promoteDraft, dispose };
+  return {
+    route,
+    locationEmpty,
+    detailsExpanded,
+    toggleDetails,
+    setLocationEmpty,
+    goHome,
+    openSession,
+    openNewSession,
+    promoteDraft,
+    dispose,
+  };
 }
 
 /**
@@ -255,6 +296,17 @@ export function App({ views, updates }: { views: Views | null; updates: Updates 
       ? `${activeSession?.location || 'New session'} · ${formatDay(activeSession?.startedAt ?? route.draftStartedAt)}`
       : '';
 
+  const before = activeSession?.before;
+  const after = activeSession?.after;
+  const ratingSummary =
+    before !== undefined && after !== undefined
+      ? `${BEFORE_LABELS[before]} → ${AFTER_LABELS[after]}`
+      : before !== undefined
+        ? BEFORE_LABELS[before]
+        : after !== undefined
+          ? `→ ${AFTER_LABELS[after]}`
+          : '';
+
   const attemptDisabled =
     !app || route.screen !== 'session' || route.sessionId === null || app.locationEmpty.value;
 
@@ -271,7 +323,29 @@ export function App({ views, updates }: { views: Views | null; updates: Updates 
             >
               <Icon name="back" />
             </button>
-            <h1 id="sessionHeaderTitle">{sessionTitle}</h1>
+            <button
+              type="button"
+              id="sessionDetailsHeader"
+              class={
+                app.detailsExpanded.value
+                  ? 'header-session-toggle'
+                  : 'header-session-toggle collapsed'
+              }
+              aria-expanded={app.detailsExpanded.value}
+              onClick={app.toggleDetails}
+            >
+              <span class="header-session-text">
+                <span id="sessionHeaderTitle" class="header-session-title">
+                  {sessionTitle}
+                </span>
+                {ratingSummary && (
+                  <span id="sessionDetailsSummary" class="header-session-ratings">
+                    {ratingSummary}
+                  </span>
+                )}
+              </span>
+              <Chevron />
+            </button>
           </div>
         ) : (
           <>
@@ -300,11 +374,9 @@ export function App({ views, updates }: { views: Views | null; updates: Updates 
               store={app.store}
               sessionId={route.sessionId}
               draftStartedAt={route.draftStartedAt}
-              startExpanded={route.startExpanded}
+              expanded={app.detailsExpanded.value}
               onDraftCreated={app.promoteDraft}
-              onLocationEmptyChange={(empty) => {
-                app.locationEmpty.value = empty;
-              }}
+              onLocationEmptyChange={app.setLocationEmpty}
               onEditAttempt={app.openEditAttempt}
               onDeleted={app.goHome}
             />

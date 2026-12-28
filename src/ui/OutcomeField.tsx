@@ -10,24 +10,22 @@ export function OutcomeField({ form }: { form: AttemptForm }) {
   const outcomes = form.availableOutcomes.value;
   const blocked = form.blocked.value;
   return (
-    <div class="form-group">
-      <label>Outcome</label>
-      <ChipRow
-        id="outcomeChips"
-        class={blocked ? 'outcome-row blocked' : 'outcome-row'}
-        aria-disabled={blocked}
-        items={outcomes}
-      >
-        {outcomes.map((o) => (
-          <span
-            key={o}
-            class={`chip ${outcomeCategory(o)}${o === form.currentOutcome.value ? ' current' : ''}`}
-            onClick={() => form.logAttempt(o)}
-          >
-            {o}
-          </span>
-        ))}
-      </ChipRow>
-    </div>
+    <ChipRow
+      id="outcomeChips"
+      class={blocked ? 'outcome-row blocked' : 'outcome-row'}
+      aria-disabled={blocked}
+      aria-label="Outcome"
+      items={outcomes}
+    >
+      {outcomes.map((o) => (
+        <span
+          key={o}
+          class={`chip ${outcomeCategory(o)}${o === form.currentOutcome.value ? ' current' : ''}`}
+          onClick={() => form.logAttempt(o)}
+        >
+          {o}
+        </span>
+      ))}
+    </ChipRow>
   );
 }

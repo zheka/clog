@@ -36,6 +36,7 @@ export function TextField({ form, field, id, chipsId }: Props) {
         class="required-input"
         // Red hint while empty: all activity fields are required.
         placeholder={`add ${field}`}
+        aria-label={field}
         value={value}
         onInput={(text) => form.setField(field, text, true)}
       />

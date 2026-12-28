@@ -24,7 +24,6 @@ export function TagsField({ form }: { form: AttemptForm }) {
 
   return (
     <div class="form-group">
-      <label for="tagsInput">What was hard</label>
       {selected.length > 0 && (
         <div id="selectedTags" class="selected-tags">
           {selected.map((tag) => (
@@ -46,7 +45,8 @@ export function TagsField({ form }: { form: AttemptForm }) {
       )}
       <DoneInput
         id="tagsInput"
-        placeholder="optional (e.g. crimp, tension)"
+        placeholder={chips.length > 0 ? 'add tag' : 'what was hard (optional)'}
+        aria-label="What was hard"
         value={rawQuery}
         onInput={(text) => (form.tagText.value = text)}
       />

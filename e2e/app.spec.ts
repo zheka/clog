@@ -39,9 +39,9 @@ test('starts empty, starts a session, logs an attempt with a tag, and smart-laun
   await expect(page.locator('.attempt-card')).toHaveCount(1);
   await expect(page.locator('.attempt-card')).toContainText('6a');
   await expect(page.locator('.attempt-card')).toContainText('crimp');
-  // Active session shows 2D Live Session Compass with NOW marker and 4-row block hints
+  // Active session shows 2D Live Session Compass with active halo marker and 4-row block hints
   await expect(page.locator('#sessionCompassSvg')).toBeVisible();
-  await expect(page.locator('#sessionCompassSvg')).toContainText('NOW');
+  await expect(page.locator('.compass-now-halo')).toBeVisible();
   await expect(page.locator('#blockHints .block-hint-row')).toHaveCount(4);
 
   // Smart launch: reloading while the session is active reopens directly on Session screen
@@ -95,12 +95,11 @@ test('imports a backup: Home shows period graph & newest-first sessions, mixed s
   await expect(rows.nth(1)).toContainText('Home Wall');
   await expect(rows.nth(2)).toContainText('Demo Gym');
 
-  // Open mixed boulder+kilter session (Home Wall): completed session shows compass + zone summary + gym guide
+  // Open mixed boulder+kilter session (Home Wall): completed session shows compass with inline grades, no live hints
   await rows.nth(1).click();
   await expect(page.locator('#sessionScreen')).toBeVisible();
   await expect(page.locator('#sessionCompassSvg')).toBeVisible();
-  await expect(page.locator('#sessionZoneSummary')).toBeVisible();
-  await expect(page.locator('#gymGradeGuide')).toBeVisible();
+  await expect(page.locator('.compass-box-grade')).toHaveCount(4);
   await expect(page.locator('#blockHints')).toHaveCount(0);
   await expect(page.locator('.attempt-card')).toHaveCount(4);
   await expect(page.locator('.activity-badge')).toHaveCount(4);

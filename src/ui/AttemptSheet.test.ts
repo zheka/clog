@@ -104,8 +104,9 @@ describe('AttemptSheet', () => {
     clickChip('outcomeChips', 'onsight');
     expect($('attemptSheet').classList.contains('active')).toBe(true); // did not save
 
-    // Switch to kilter -> prefills previous kilter attempt at BW Ost
+    // Switch to kilter -> prefills previous kilter attempt at BW Ost and shows field labels for >1 field
     q('[data-activity="kilter"]').click();
+    expect(texts('#activityFields label')).toEqual(['angle', 'grade']);
     expect($<HTMLInputElement>('field-angle').value).toBe('40');
     expect($<HTMLInputElement>('field-grade').value).toBe('v5');
     expect(q('#outcomeChips .chip.current').textContent).toBe('flash');
@@ -138,8 +139,9 @@ describe('AttemptSheet', () => {
     ]);
 
     q('[data-attempt-id="a1"]').click();
-    expect($('attemptSheetTitle').textContent).toBe('Edit Attempt');
-    expect($('deleteBtn').style.display).toBe('block');
+    expect($('attemptSheetTitle').textContent).toBe('Edit');
+    expect($('deleteBtn')).not.toBeNull();
+    expect(document.querySelectorAll('#activityFields label')).toHaveLength(0);
     expect(
       [...document.querySelectorAll('#selectedTags .selected-tag-chip')].map((e) =>
         e.getAttribute('data-tag'),

@@ -85,17 +85,17 @@ describe('Home screen', () => {
     expect(rows[1].querySelector('.after-badge')!.textContent).toBe('hard');
     expect(rows[2].querySelector('.after-badge')!.textContent).toBe('easy');
 
-    // Graph defaults to 4w (excludes Oct 28 session): intensity dots, zone-stacked volume bars, volume split
+    // Graph defaults to 4w (excludes Oct 28 session): intensity dots, zone-stacked volume bars, non-zero zone split
     expect(document.querySelectorAll('.svg-zone-band')).toHaveLength(4);
     expect(document.querySelectorAll('.svg-intensity-dot')).toHaveLength(2);
     expect(document.querySelectorAll('.svg-volume-bar')).toHaveLength(2);
     expect($('windowVolumeSplit')).not.toBeNull();
-    expect($('windowVolumeSplit').textContent).toContain('Easy');
-    expect($('windowVolumeSplit').textContent).toContain('Capacity');
-    expect($('windowVolumeSplit').textContent).toContain('Strength');
-    expect($('windowVolumeSplit').textContent).toContain('Project');
+    expect($('windowVolumeSplit').textContent).toBe('Capacity 100%');
     expect($('periodTags').textContent).toContain('crimp 2');
+    expect($('periodTags').textContent).not.toContain('Top tags');
     expect($('periodTags').textContent).not.toContain('pumped');
+    // Boulder/kilter rows omit redundant `vol` next to `tries`
+    expect(rows[0].querySelector('.session-row-meta')!.textContent).not.toContain('vol ');
 
     // Switching to `all` includes Oct 28 and breaks the line across the >10d gap
     q('[data-range="all"]').click();

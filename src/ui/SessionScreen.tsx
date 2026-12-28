@@ -1,13 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { config, findActivity, outcomeCategory } from '../config';
 import { getField } from '../core/attempt';
-import {
-  AFTER_LABELS,
-  BEFORE_LABELS,
-  formatDay,
-  formatTime,
-  isSessionActive,
-} from '../core/sessions';
+import { AFTER_LABELS, BEFORE_LABELS, formatTime, isSessionActive } from '../core/sessions';
 import {
   buildGradeBaseline,
   computeCalibratedGradeGuide,
@@ -15,16 +9,12 @@ import {
   computeSessionStats,
   computeSessionTrail,
   formatDuration,
-  INTENSITY_ZONES,
   scaleKey,
-  zonePercentages,
-  type IntensityZone,
 } from '../core/stats';
 import { suggestLocations } from '../core/suggestions';
 import { cleanText } from '../core/text';
 import { RATINGS, type Attempt, type Rating, type Session } from '../core/types';
 import type { Store } from '../store';
-import { Chevron } from './Chevron';
 import { ChipRow } from './ChipRow';
 import { DoneInput } from './DoneInput';
 import { reported } from './dom';
@@ -32,28 +22,14 @@ import { OutcomeMixBar } from './OutcomeMixBar';
 import { SessionCompass, type RecentCompassPoint } from './SessionCompass';
 import { TwoTapButton } from './TwoTapButton';
 
-const ZONE_LABELS: Record<IntensityZone, string> = {
-  easy: 'Easy',
-  capacity: 'Capacity',
-  strength: 'Strength',
-  project: 'Project',
-};
-
-const GUIDE_SHORT_LABELS: Record<IntensityZone, string> = {
-  easy: 'Easy',
-  capacity: 'Cap',
-  strength: 'Str',
-  project: 'Proj',
-};
-
 interface Props {
   store: Store;
   /** `null` when starting a new session on a fresh install (draft awaiting a location). */
   sessionId: string | null;
   /** Initial ISO timestamp for an unsaved draft session. */
   draftStartedAt: string;
-  /** Starts expanded for a new session or when location is empty. */
-  startExpanded: boolean;
+  /** Controlled by the sticky session header toggle. */
+  expanded: boolean;
   onDraftCreated: (id: string) => void;
   onLocationEmptyChange: (empty: boolean) => void;
   onEditAttempt: (sessionId: string, attemptId: string) => void;
@@ -61,14 +37,14 @@ interface Props {
 }
 
 /**
- * Screen 2 (Session): collapsible session details (location, before, after, delete), live
+ * Screen 2 (Session): collapsible session details (toggled from the sticky header), live
  * session stats, and recent attempts (tap a card to edit).
  */
 export function SessionScreen({
   store,
   sessionId,
   draftStartedAt,
-  startExpanded,
+  expanded,
   onDraftCreated,
   onLocationEmptyChange,
   onEditAttempt,
@@ -83,7 +59,6 @@ export function SessionScreen({
   const [draftAfter, setDraftAfter] = useState<Rating | undefined>(undefined);
   const [locationText, setLocationText] = useState(session?.location ?? '');
   const [typedLocation, setTypedLocation] = useState(false);
-  const [expanded, setExpanded] = useState(startExpanded || !cleanText(session?.location ?? ''));
   const locationInputRef = useRef<HTMLInputElement>(null);
 
   // Sync local location input when switching to a different session or when another window edits it.
@@ -98,7 +73,6 @@ export function SessionScreen({
     }
     setLocationText(storedLocation);
     setTypedLocation(false);
-    setExpanded(startExpanded || !cleanText(storedLocation));
   }, [sessionId]);
 
   useLayoutEffect(() => {
@@ -115,7 +89,6 @@ export function SessionScreen({
   // If this session was deleted (e.g. in another window), leave the screen cleanly.
   if (sessionId !== null && !session) return null;
 
-  const startedAt = session?.startedAt ?? draftStartedAt;
   const before = session ? session.before : draftBefore;
   const after = session ? session.after : draftAfter;
   const attempts = session?.attempts ?? [];
@@ -131,7 +104,6 @@ export function SessionScreen({
     if (!cleaned) {
       setLocationText(raw);
       setTypedLocation(byTyping);
-      setExpanded(true);
       return;
     }
     if (sessionId === null) {
@@ -190,10 +162,6 @@ export function SessionScreen({
     }
   }
 
-  function toggleExpanded() {
-    setExpanded((prev) => !prev || locationEmpty);
-  }
-
   const query = typedLocation ? locationText : '';
   const locationChips = suggestLocations(sessions, query, config.maxChips);
   const baseline = useMemo(() => buildGradeBaseline(sessions), [sessions]);
@@ -238,109 +206,87 @@ export function SessionScreen({
     activeSession && stats && gradeGuide && primaryActivity
       ? computeSessionBlockHints(stats, gradeGuide, primaryActivity)
       : null;
-  const zoneTotal = stats
-    ? stats.zones.easy + stats.zones.capacity + stats.zones.strength + stats.zones.project
-    : 0;
-  const zonePcts = stats ? zonePercentages(stats.zones) : null;
   const isMixed = (stats?.activities.length ?? 0) > 1;
-
-  const summaryParts = [cleanText(locationText) || 'New session', formatDay(startedAt)];
-  if (before !== undefined && after !== undefined) {
-    summaryParts.push(`${BEFORE_LABELS[before]} → ${AFTER_LABELS[after]}`);
-  } else if (before !== undefined) {
-    summaryParts.push(BEFORE_LABELS[before]);
-  } else if (after !== undefined) {
-    summaryParts.push(`→ ${AFTER_LABELS[after]}`);
-  }
+  const duration = stats ? formatDuration(stats.durationMinutes) : '—';
+  const hasOnsight = attempts.some((a) => a.outcome === 'onsight');
+  const hasFlash = attempts.some((a) => a.outcome === 'flash');
+  const flashLabel = hasOnsight && hasFlash ? 'onsight/flash' : hasOnsight ? 'onsight' : 'flash';
 
   return (
     <div id="sessionScreen" class="session-screen">
-      {/* Section 1: Collapsible Session details */}
-      <section id="sessionDetails" class="session-section">
-        <div
-          id="sessionDetailsHeader"
-          class={expanded ? 'context-accordion-header' : 'context-accordion-header collapsed'}
-          aria-expanded={expanded}
-          onClick={toggleExpanded}
-        >
-          <span id="sessionDetailsSummary" class="context-summary">
-            {summaryParts.join(' · ')}
-          </span>
-          <Chevron />
+      {/* Section 1: Collapsible Session details (toggled from sticky header) */}
+      <section
+        id="sessionDetailsBody"
+        class={expanded ? 'session-details-panel' : 'session-details-panel hidden'}
+      >
+        <div class="form-group">
+          <label for="sessionLocationInput">Location</label>
+          <DoneInput
+            id="sessionLocationInput"
+            class="required-input"
+            placeholder="add location"
+            value={locationText}
+            inputRef={locationInputRef}
+            onInput={(text) => saveLocation(text, true)}
+          />
+          <ChipRow id="sessionLocationChips" class="chips-container" items={locationChips}>
+            {locationChips.map((loc) => (
+              <span
+                key={loc}
+                class={loc === cleanText(locationText) ? 'chip-small current' : 'chip-small'}
+                onClick={() => saveLocation(loc, false)}
+              >
+                {loc}
+              </span>
+            ))}
+          </ChipRow>
         </div>
-        <div
-          id="sessionDetailsBody"
-          class={expanded ? 'context-collapsible-body' : 'context-collapsible-body hidden'}
-        >
-          <div class="form-group">
-            <label for="sessionLocationInput">Location</label>
-            <DoneInput
-              id="sessionLocationInput"
-              class="required-input"
-              placeholder="add location"
-              value={locationText}
-              inputRef={locationInputRef}
-              onInput={(text) => saveLocation(text, true)}
-            />
-            <ChipRow id="sessionLocationChips" class="chips-container" items={locationChips}>
-              {locationChips.map((loc) => (
-                <span
-                  key={loc}
-                  class={loc === cleanText(locationText) ? 'chip-small current' : 'chip-small'}
-                  onClick={() => saveLocation(loc, false)}
-                >
-                  {loc}
-                </span>
-              ))}
-            </ChipRow>
-          </div>
 
-          <div class="form-group">
-            <label>Before</label>
-            <div id="beforeRating" class="rating-picker" role="group" aria-label="Before session">
-              {RATINGS.map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  class={before === r ? `rating-btn active before-${r}` : 'rating-btn'}
-                  data-rating={String(r)}
-                  aria-pressed={before === r}
-                  onClick={() => toggleBefore(r)}
-                >
-                  {BEFORE_LABELS[r]}
-                </button>
-              ))}
-            </div>
+        <div class="rating-row">
+          <label>Before</label>
+          <div id="beforeRating" class="rating-picker" role="group" aria-label="Before session">
+            {RATINGS.map((r) => (
+              <button
+                key={r}
+                type="button"
+                class={before === r ? `rating-btn active before-${r}` : 'rating-btn'}
+                data-rating={String(r)}
+                aria-pressed={before === r}
+                onClick={() => toggleBefore(r)}
+              >
+                {BEFORE_LABELS[r]}
+              </button>
+            ))}
           </div>
+        </div>
 
-          <div class="form-group">
-            <label>After</label>
-            <div id="afterRating" class="rating-picker" role="group" aria-label="After session">
-              {RATINGS.map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  class={after === r ? `rating-btn active after-${r}` : 'rating-btn'}
-                  data-rating={String(r)}
-                  aria-pressed={after === r}
-                  onClick={() => toggleAfter(r)}
-                >
-                  {AFTER_LABELS[r]}
-                </button>
-              ))}
-            </div>
+        <div class="rating-row">
+          <label>After</label>
+          <div id="afterRating" class="rating-picker" role="group" aria-label="After session">
+            {RATINGS.map((r) => (
+              <button
+                key={r}
+                type="button"
+                class={after === r ? `rating-btn active after-${r}` : 'rating-btn'}
+                data-rating={String(r)}
+                aria-pressed={after === r}
+                onClick={() => toggleAfter(r)}
+              >
+                {AFTER_LABELS[r]}
+              </button>
+            ))}
           </div>
+        </div>
 
-          <div class="form-actions">
-            <TwoTapButton
-              id="deleteSessionBtn"
-              class="delete-btn visible"
-              label="Delete session"
-              confirmLabel="Tap again to delete"
-              onConfirm={deleteSession}
-              resetKey={sessionId ?? draftStartedAt}
-            />
-          </div>
+        <div class="form-actions">
+          <TwoTapButton
+            id="deleteSessionBtn"
+            class="delete-btn visible"
+            label="Delete session"
+            confirmLabel="Tap again to delete"
+            onConfirm={deleteSession}
+            resetKey={sessionId ?? draftStartedAt}
+          />
         </div>
       </section>
 
@@ -354,97 +300,64 @@ export function SessionScreen({
           </p>
         ) : (
           <>
-            <div class="stats-headline">
-              <div class="stat-metric">
-                <span class="stat-value">{stats.volume}</span>
-                <span class="stat-label">
-                  vol · {stats.tries} {stats.tries === 1 ? 'try' : 'tries'}
-                </span>
-              </div>
-              <div class="stat-metric">
-                <span class="stat-value">{stats.difficultyPct}%</span>
-                <span class="stat-label">mean · {stats.peakDifficultyPct}% peak</span>
-              </div>
-              <div class="stat-metric">
-                <span class="stat-value">{formatDuration(stats.durationMinutes)}</span>
-                <span class="stat-label">duration</span>
-              </div>
+            <div class="stats-strip">
+              <span>
+                <strong class="stat-num">{stats.tries}</strong>{' '}
+                {stats.tries === 1 ? 'try' : 'tries'}
+                {` (vol ${stats.volume})`}
+              </span>
+              <span class="stats-sep" aria-hidden="true">
+                ·
+              </span>
+              <span>
+                <strong class="stat-num">{stats.difficultyPct}%</strong>
+                {` / ${stats.peakDifficultyPct}% peak`}
+              </span>
+              {duration !== '—' && (
+                <>
+                  <span class="stats-sep" aria-hidden="true">
+                    ·
+                  </span>
+                  <strong class="stat-num">{duration}</strong>
+                </>
+              )}
             </div>
 
             <SessionCompass
               stats={stats}
               trail={trail}
               recentSessions={recentContext}
+              gradeGuide={gradeGuide}
               isActive={activeSession}
             />
 
-            {blockHints ? (
+            {blockHints && (
               <div id="blockHints" class="block-hints">
-                <div class="block-hints-title">To finish this session as…</div>
                 {blockHints.map((row) => (
                   <div
                     key={row.zone}
                     class={`block-hint-row status-${row.status} zone-${row.zone}`}
                     data-block={row.zone}
                   >
-                    <div class="block-hint-head">
-                      <span class="block-hint-name">
-                        <span class={`zone-dot zone-${row.zone}`} />
-                        {row.label}
-                      </span>
-                      <span class={`grade-zone-badge zone-${row.zone}`}>{row.gradeBadge}</span>
-                    </div>
+                    <span class="block-hint-name">
+                      <span class={`zone-dot zone-${row.zone}`} />
+                      {row.label}
+                    </span>
                     <span class="block-hint-text">{row.hint}</span>
                   </div>
                 ))}
               </div>
-            ) : (
-              <div id="sessionZoneSummary" class="session-zone-summary">
-                {zoneTotal > 0 && zonePcts && (
-                  <div class="volume-split">
-                    <div class="volume-split-bar" role="img" aria-label="Session volume by zone">
-                      {INTENSITY_ZONES.map((z) => {
-                        const val = stats.zones[z];
-                        if (val <= 0) return null;
-                        return (
-                          <div
-                            key={z}
-                            class={`volume-split-seg zone-${z}`}
-                            style={{ width: `${(val / zoneTotal) * 100}%` }}
-                          />
-                        );
-                      })}
-                    </div>
-                    <div class="volume-split-legend">
-                      {INTENSITY_ZONES.map((z) => (
-                        <span key={z} class="volume-split-item">
-                          <span class={`zone-dot zone-${z}`} />
-                          {`${ZONE_LABELS[z]} ${zonePcts[z]}%`}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {gradeGuide && (
-                  <div id="gymGradeGuide" class="gym-grade-guide">
-                    <span class="gym-grade-guide-label">Gym scale:</span>
-                    {INTENSITY_ZONES.map((z) => (
-                      <span key={z} class={`grade-zone-badge zone-${z}`}>
-                        {`${GUIDE_SHORT_LABELS[z]} ${gradeGuide[z]}`}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
             )}
 
-            <OutcomeMixBar mix={stats.mix} />
+            <OutcomeMixBar mix={stats.mix} flashLabel={flashLabel} />
 
             {stats.gradeSpread.length > 0 && (
               <div id="gradeSpread" class="grade-spread">
                 {stats.gradeSpread.map(({ activity, grades }) => (
                   <div key={activity} class="grade-spread-row">
-                    <span class="grade-spread-activity">{activity}</span>
+                    {stats.gradeSpread.length > 1 && (
+                      <span class="grade-spread-activity">{activity}</span>
+                    )}
                     <div class="grade-spread-values">
                       {grades.map((g) => (
                         <span

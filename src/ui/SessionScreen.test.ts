@@ -38,7 +38,7 @@ describe('Session screen', () => {
     q('[data-session-id="s-cur"]').click();
     expect($('sessionScreen')).not.toBeNull();
     expect($('sessionDetailsBody').classList.contains('hidden')).toBe(true);
-    expect($('sessionDetailsSummary').textContent).toContain('BW Ost');
+    expect($('sessionHeaderTitle').textContent).toContain('BW Ost');
     expect($('sessionDetailsSummary').textContent).toContain('ok → normal');
 
     // Expand details
@@ -117,7 +117,7 @@ describe('Session screen', () => {
 
     await start([mixed, single]);
 
-    // Single-activity completed session: no activity badge on cards, compass + completed zone summary
+    // Single-activity completed session: no activity badge on cards or grade spread, compass with inline grades, text-only outcome mix
     q('[data-session-id="s-single"]').click();
     expect(document.querySelectorAll('.activity-badge')).toHaveLength(0);
     expect($('sessionStats').textContent).toContain('2 tries');
@@ -125,9 +125,14 @@ describe('Session screen', () => {
     expect($('sessionStats').textContent).toContain('30m');
     expect($('sessionCompassSvg')).not.toBeNull();
     expect(document.querySelectorAll('.compass-box')).toHaveLength(4);
-    expect($('blockHints')).toBeNull(); // completed session shows summary instead of live hints
-    expect($('sessionZoneSummary')).not.toBeNull();
-    expect($('gymGradeGuide')).not.toBeNull();
+    expect(document.querySelectorAll('.compass-box-grade')).toHaveLength(4);
+    expect($('blockHints')).toBeNull(); // completed session omits live hints
+    expect($('sessionZoneSummary')).toBeNull();
+    expect($('gymGradeGuide')).toBeNull();
+    expect(document.querySelector('#sessionStats .outcome-mix-bar')).toBeNull();
+    expect($('sessionStats').textContent).toContain('flash 1');
+    expect($('sessionStats').textContent).not.toContain('onsight/flash');
+    expect(document.querySelectorAll('.grade-spread-activity')).toHaveLength(0);
     expect(texts('.grade-spread-pill')).toEqual(['5 (1/1)', '6 (0/1)']);
     expect($('sessionTags').textContent).toContain('crimp 1');
     // Attempts listed newest first
@@ -135,12 +140,11 @@ describe('Session screen', () => {
       [...document.querySelectorAll('.attempt-card')].map((e) => e.getAttribute('data-attempt-id')),
     ).toEqual(['a2', 'a1']);
 
-    // Mixed-activity session: activity badge shown on cards
+    // Mixed-activity session: activity badge shown on cards and grade spread
     $('backToHomeBtn').click();
     q('[data-session-id="s-mixed"]').click();
     expect(texts('.activity-badge')).toEqual(['kilter', 'boulder']);
-    expect($('gradeSpread').textContent).toContain('boulder');
-    expect($('gradeSpread').textContent).toContain('kilter');
+    expect(texts('.grade-spread-activity')).toEqual(['boulder', 'kilter']);
   });
 
   it('shows live 4-row block hints & NOW compass marker on active sessions (scaling routes ÷ 3) and inferred color grade order', async () => {
@@ -170,19 +174,18 @@ describe('Session screen', () => {
     await start([activeRoute]);
     // Smart-launches directly into the active route session
     expect($('sessionScreen')).not.toBeNull();
-    expect($('sessionCompassSvg').textContent).toContain('NOW');
+    expect(document.querySelector('.compass-now-halo')).not.toBeNull();
+    expect($('sessionCompassSvg').textContent).not.toContain('NOW');
     expect($('blockHints')).not.toBeNull();
-    expect($('sessionZoneSummary')).toBeNull();
     expect(document.querySelectorAll('.block-hint-row')).toHaveLength(4);
-    expect($('blockHints').textContent).toContain('To finish this session as…');
     expect($('blockHints').textContent).toMatch(/routes?/);
+    expect($('sessionStats').textContent).toContain('onsight 2');
 
-    // Setting `after` closes the session and switches live hints to completed zone summary + guide
+    // Setting `after` closes the session and hides live hints (grades stay inside Compass boxes)
     $('sessionDetailsHeader').click();
     q('#afterRating [data-rating="0"]').click();
     expect($('blockHints')).toBeNull();
-    expect($('sessionZoneSummary')).not.toBeNull();
-    expect($('gymGradeGuide')).not.toBeNull();
+    expect(document.querySelectorAll('.compass-box-grade')).toHaveLength(4);
 
     // Pure color gym: grade spread uses inferred color order instead of alphabetical
     const colorSession = session({
@@ -256,7 +259,7 @@ describe('Session screen', () => {
     clickChip('sessionLocationChips', 'Home Wall');
     expect(alertMock).toHaveBeenCalledWith(expect.stringContaining('Quota exceeded'));
     expect($<HTMLInputElement>('sessionLocationInput').value).toBe('BW Ost');
-    expect($('sessionDetailsSummary').textContent).toContain('BW Ost');
+    expect($('sessionHeaderTitle').textContent).toContain('BW Ost');
 
     type('sessionLocationInput', 'Crag');
     expect($<HTMLInputElement>('sessionLocationInput').value).toBe('BW Ost');

@@ -8,6 +8,7 @@ interface Props {
   /** What the row shows; when it changes, the row scrolls back to the start. */
   items: string[];
   'aria-disabled'?: boolean;
+  'aria-label'?: string;
   children: ComponentChildren;
 }
 
@@ -42,6 +43,7 @@ export function ChipRow(props: Props) {
       id={props.id}
       class={props.class + fadeClass}
       aria-disabled={props['aria-disabled']}
+      aria-label={props['aria-label']}
       onScroll={(e) => updateFades(e.currentTarget)}
     >
       {props.children}

@@ -5,6 +5,7 @@ interface Props {
   class?: string;
   placeholder: string;
   value: string;
+  'aria-label'?: string;
   inputRef?: RefObject<HTMLInputElement | null>;
   onInput: (text: string) => void;
 }
@@ -19,6 +20,7 @@ export function DoneInput(props: Props) {
       id={props.id}
       class={props.class}
       placeholder={props.placeholder}
+      aria-label={props['aria-label']}
       autocomplete="off"
       value={props.value}
       onInput={(e) => props.onInput(e.currentTarget.value)}

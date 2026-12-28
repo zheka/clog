@@ -978,22 +978,22 @@ describe('Stage 2b helpers: session trail, calibrated grade guides, and block hi
   it('builds dynamic 4-row block hints and scales route sessions by ÷ 3', () => {
     const guide = { easy: '≤ 5', capacity: '6', strength: '7', project: '8+' };
 
-    // Mid-session boulder at Peak 100%, Vol 10 -> Deload & Capacity passed, Strength on-track
+    // Mid-session boulder at Peak 100%, Vol 10 -> Easy & Capacity passed, Strength on-track
     const boulderHints = computeSessionBlockHints(
       { volume: 10, peakDifficultyPct: 100 },
       guide,
       'boulder',
     );
     expect(boulderHints).toHaveLength(4);
-    expect(boulderHints[0]).toMatchObject({ zone: 'easy', status: 'passed' });
+    expect(boulderHints[0]).toMatchObject({ zone: 'easy', label: 'Easy', status: 'passed' });
     expect(boulderHints[1]).toMatchObject({ zone: 'capacity', status: 'passed' });
     expect(boulderHints[2]).toMatchObject({
       zone: 'strength',
       status: 'on-track',
       gradeBadge: '7',
     });
-    expect(boulderHints[2].hint).toContain('tries on 7');
-    expect(boulderHints[3].hint).toContain('Switch to 8+ now');
+    expect(boulderHints[2].hint).toMatch(/\+\d+–\d+ tries/);
+    expect(boulderHints[3].hint).toContain('Switch now');
 
     // Route session at Peak 50%, Vol 9 (3 routes) -> remaining volume scaled ÷ 3 to routes
     const routeGuide = { easy: '≤ 6-', capacity: '6–7', strength: '7+–8-', project: '≥ 8' };
@@ -1003,8 +1003,8 @@ describe('Stage 2b helpers: session trail, calibrated grade guides, and block hi
       'route',
     );
     expect(routeHints[1]).toMatchObject({ zone: 'capacity', status: 'on-track' });
-    expect(routeHints[1].hint).toContain('routes on 6–7');
-    expect(routeHints[2].hint).toContain('routes on 7+–8-');
+    expect(routeHints[1].hint).toContain('routes');
+    expect(routeHints[2].hint).toContain('routes');
 
     // zonePercentages always sums to 100 for non-empty volumes
     const pcts = zonePercentages({ easy: 1, capacity: 1, strength: 1, project: 0 });

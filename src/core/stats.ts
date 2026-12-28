@@ -1352,7 +1352,7 @@ export interface BlockTarget {
 
 /** 2D Session Compass target boxes (`Peak % max` × `Volume`). */
 export const BLOCK_TARGETS: readonly BlockTarget[] = [
-  { zone: 'easy', label: 'Deload', peakMin: 0, peakMax: 35, volMin: 0, volMax: 15 },
+  { zone: 'easy', label: 'Easy', peakMin: 0, peakMax: 35, volMin: 0, volMax: 15 },
   { zone: 'capacity', label: 'Capacity', peakMin: 25, peakMax: 70, volMin: 20, volMax: 38 },
   { zone: 'strength', label: 'Strength', peakMin: 70, peakMax: 108, volMin: 14, volMax: 28 },
   { zone: 'project', label: 'Project', peakMin: 108, peakMax: 145, volMin: 8, volMax: 20 },
@@ -1604,24 +1604,24 @@ export function computeSessionBlockHints(
   const isRoute = activity === 'route';
   const unitSingle = isRoute ? 'route' : 'easy';
 
-  // 1. Deload (Peak 0–35%, Vol 0–15)
+  // 1. Easy (Peak 0–35%, Vol 0–15)
   let deloadHint: string;
   let deloadStatus: BlockHintStatus;
   if (peak > 35) {
     deloadStatus = 'passed';
-    deloadHint = 'Passed (already touched harder grades)';
+    deloadHint = 'Passed (touched harder grades)';
   } else if (vol > 15) {
     deloadStatus = 'passed';
-    deloadHint = 'Passed (volume past deload)';
+    deloadHint = 'Passed (higher volume)';
   } else {
     deloadStatus = 'in-zone';
     const rem = Math.floor((15 - vol) / (isRoute ? 3 : 1));
     deloadHint =
       rem <= 0
-        ? 'In zone ✓ · stop soon'
+        ? 'In zone · stop soon'
         : vol >= 8
           ? `Stop soon (+${rem} ${isRoute ? (rem === 1 ? 'route' : 'routes') : unitSingle} max)`
-          : 'In zone ✓';
+          : 'In zone';
   }
 
   // 2. Capacity (Peak 25–70%, Vol 20–38)
@@ -1629,18 +1629,18 @@ export function computeSessionBlockHints(
   let capStatus: BlockHintStatus;
   if (peak > 70) {
     capStatus = 'passed';
-    capHint = 'High intensity — Strength/Project track';
+    capHint = 'Passed (higher intensity)';
   } else if (vol > 38) {
     capStatus = 'passed';
-    capHint = 'High volume — wrap up soon';
+    capHint = 'High volume · wrap up soon';
   } else if (vol >= 20 && peak >= 25) {
     capStatus = 'in-zone';
-    capHint = 'In zone ✓';
+    capHint = 'In zone';
   } else {
     capStatus = peak >= 25 ? 'on-track' : 'available';
     const lo = Math.max(isRoute ? 3 : 1, 20 - vol);
     const hi = Math.max(lo, 30 - vol);
-    capHint = `${formatRemaining(lo, hi, isRoute)} on ${gradeGuide.capacity} (keep high send%)`;
+    capHint = `${formatRemaining(lo, hi, isRoute)} · high send%`;
   }
 
   // 3. Strength / Power (Peak 70–108%, Vol 14–28)
@@ -1648,18 +1648,18 @@ export function computeSessionBlockHints(
   let strStatus: BlockHintStatus;
   if (peak > 108) {
     strStatus = 'passed';
-    strHint = 'Peak in Projecting range';
+    strHint = 'Passed (Project intensity)';
   } else if (vol > 28) {
     strStatus = 'passed';
-    strHint = 'High volume — Capacity track';
+    strHint = 'Passed (high volume)';
   } else if (vol >= 14 && peak >= 70) {
     strStatus = 'in-zone';
-    strHint = 'In zone ✓';
+    strHint = 'In zone';
   } else {
     strStatus = peak >= 70 ? 'on-track' : 'available';
     const lo = Math.max(isRoute ? 3 : 2, 14 - vol);
     const hi = Math.max(lo, 24 - vol);
-    strHint = `${formatRemaining(lo, hi, isRoute)} on ${gradeGuide.strength}`;
+    strHint = formatRemaining(lo, hi, isRoute);
   }
 
   // 4. Projecting (Peak 108–145%, Vol 8–20)
@@ -1667,24 +1667,24 @@ export function computeSessionBlockHints(
   let projStatus: BlockHintStatus;
   if (vol > 20) {
     projStatus = 'passed';
-    projHint = 'High volume — save for fresh day';
+    projHint = 'Passed (save for fresh day)';
   } else if (vol >= 8 && peak >= 108) {
     projStatus = 'in-zone';
-    projHint = 'In zone ✓';
+    projHint = 'In zone';
   } else {
     projStatus = peak >= 108 ? 'on-track' : 'available';
     const lo = Math.max(isRoute ? 3 : 2, 8 - vol);
     const hi = Math.max(lo, 16 - vol);
     projHint =
       peak >= 108
-        ? `${formatRemaining(lo, hi, isRoute)} on ${gradeGuide.project}`
-        : `Switch to ${gradeGuide.project} now (${formatRemaining(lo, hi, isRoute)} while fresh)`;
+        ? formatRemaining(lo, hi, isRoute)
+        : `Switch now (${formatRemaining(lo, hi, isRoute)} while fresh)`;
   }
 
   return [
     {
       zone: 'easy',
-      label: 'Deload',
+      label: 'Easy',
       gradeBadge: gradeGuide.easy,
       hint: deloadHint,
       status: deloadStatus,

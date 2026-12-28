@@ -1,4 +1,9 @@
-import { BLOCK_TARGETS, type CompassPoint, type SessionStats } from '../core/stats';
+import {
+  BLOCK_TARGETS,
+  type CompassPoint,
+  type IntensityZone,
+  type SessionStats,
+} from '../core/stats';
 
 export interface RecentCompassPoint {
   sessionId: string;
@@ -10,6 +15,7 @@ interface Props {
   stats: SessionStats;
   trail: readonly CompassPoint[];
   recentSessions: readonly RecentCompassPoint[];
+  gradeGuide?: Record<IntensityZone, string> | null;
   isActive: boolean;
 }
 
@@ -25,10 +31,10 @@ const PLOT_BOT = PAD_T + PLOT_H;
 
 /**
  * 2D Live Session Compass (`Peak Intensity % max` × `Volume`) showing the four training-block
- * target boxes, faint recent-session dots for context, the current session's progression trail,
- * and its live/final position marker.
+ * target boxes (with calibrated gym grade ranges inline), faint recent-session dots for context,
+ * the current session's progression trail, and its live/final position marker.
  */
-export function SessionCompass({ stats, trail, recentSessions, isActive }: Props) {
+export function SessionCompass({ stats, trail, recentSessions, gradeGuide, isActive }: Props) {
   let maxPeak = Math.max(150, stats.peakDifficultyPct);
   let maxVol = Math.max(40, stats.volume);
   for (const r of recentSessions) {
@@ -44,8 +50,8 @@ export function SessionCompass({ stats, trail, recentSessions, isActive }: Props
 
   const nowX = xPos(stats.peakDifficultyPct);
   const nowY = yPos(stats.volume);
-  const nowLabelLeft = nowX > SVG_W - PAD_R - 36;
   const yMid = Math.round(yCeil / 2);
+  const xTicks = [50, 100, xCeil];
 
   return (
     <svg
@@ -76,6 +82,8 @@ export function SessionCompass({ stats, trail, recentSessions, isActive }: Props
         const yBot = yPos(box.volMin);
         const w = Math.max(0, x2 - x1);
         const h = Math.max(0, yBot - yTop);
+        const grade = gradeGuide?.[box.zone];
+        const stackGrade = Boolean(grade) && h >= 22;
         return (
           <g key={box.zone} class={`compass-box-group zone-${box.zone}`}>
             <rect
@@ -87,8 +95,13 @@ export function SessionCompass({ stats, trail, recentSessions, isActive }: Props
               class={`compass-box zone-${box.zone}`}
             />
             <text x={x1 + 4} y={yTop + 9} class={`compass-box-label zone-${box.zone}`}>
-              {box.label}
+              {grade && !stackGrade ? `${box.label} ${grade}` : box.label}
             </text>
+            {grade && stackGrade && (
+              <text x={x1 + 4} y={yTop + 18.5} class={`compass-box-grade zone-${box.zone}`}>
+                {grade}
+              </text>
+            )}
           </g>
         );
       })}
@@ -97,7 +110,7 @@ export function SessionCompass({ stats, trail, recentSessions, isActive }: Props
       <line x1={PAD_L} y1={PAD_T} x2={PAD_L} y2={PLOT_BOT} class="svg-axis" />
       <line x1={PAD_L} y1={PLOT_BOT} x2={SVG_W - PAD_R} y2={PLOT_BOT} class="svg-axis" />
 
-      {/* Y ticks */}
+      {/* Y ticks (origin 0 shared with X axis) */}
       <text x={PAD_L - 4} y={PAD_T + 3} text-anchor="end" class="svg-axis-label">
         {yCeil}
       </text>
@@ -109,20 +122,17 @@ export function SessionCompass({ stats, trail, recentSessions, isActive }: Props
       </text>
 
       {/* X ticks */}
-      {[0, 50, 100, xCeil].map((tick, idx) => {
-        const anchor = idx === 0 ? 'start' : idx === 3 ? 'end' : 'middle';
-        return (
-          <text
-            key={tick}
-            x={xPos(tick)}
-            y={PLOT_BOT + 11}
-            text-anchor={anchor}
-            class="svg-axis-label"
-          >
-            {tick}
-          </text>
-        );
-      })}
+      {xTicks.map((tick, idx) => (
+        <text
+          key={tick}
+          x={xPos(tick)}
+          y={PLOT_BOT + 11}
+          text-anchor={idx === xTicks.length - 1 ? 'end' : 'middle'}
+          class="svg-axis-label"
+        >
+          {tick}
+        </text>
+      ))}
 
       {/* Faint recent-session context dots */}
       {recentSessions.map((r) => (
@@ -164,16 +174,6 @@ export function SessionCompass({ stats, trail, recentSessions, isActive }: Props
         r={4.5}
         class={`compass-now-dot mode-${stats.mode}${stats.isProjecting ? ' projecting' : ''}`}
       />
-      {isActive && (
-        <text
-          x={nowLabelLeft ? nowX - 8 : nowX + 8}
-          y={nowY + 3}
-          text-anchor={nowLabelLeft ? 'end' : 'start'}
-          class="compass-now-label"
-        >
-          NOW
-        </text>
-      )}
     </svg>
   );
 }

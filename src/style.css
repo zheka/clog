@@ -126,6 +126,56 @@ header {
   flex: 1;
 }
 
+.header-session-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: transparent;
+  border: none;
+  padding: 2px 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.header-session-toggle:active {
+  opacity: 0.75;
+}
+
+.header-session-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.header-session-title {
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.header-session-ratings {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  line-height: 1.2;
+}
+
+.header-session-toggle .group-chevron {
+  color: var(--text-muted);
+  flex: none;
+  transition: transform 0.15s ease;
+}
+
+.header-session-toggle.collapsed .group-chevron {
+  transform: rotate(-90deg);
+}
+
 h1 {
   font-size: 1.2rem;
   font-weight: 700;
@@ -190,17 +240,31 @@ main {
   gap: 10px;
 }
 
-.period-card-header {
+.period-graphs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.period-track {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.period-track-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
 
-.period-card-title {
-  font-size: 0.9rem;
+.period-track-heading {
+  font-size: 0.72rem;
   font-weight: 700;
-  color: var(--text);
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
 }
 
 .period-range-group {
@@ -400,59 +464,35 @@ main {
 }
 
 .svg-zone-seg.zone-easy,
-.volume-split-seg.zone-easy,
 .zone-dot.zone-easy {
   fill: var(--zone-easy);
   background: var(--zone-easy);
 }
 
 .svg-zone-seg.zone-capacity,
-.volume-split-seg.zone-capacity,
 .zone-dot.zone-capacity {
   fill: var(--zone-capacity);
   background: var(--zone-capacity);
 }
 
 .svg-zone-seg.zone-strength,
-.volume-split-seg.zone-strength,
 .zone-dot.zone-strength {
   fill: var(--zone-strength);
   background: var(--zone-strength);
 }
 
 .svg-zone-seg.zone-project,
-.volume-split-seg.zone-project,
 .zone-dot.zone-project {
   fill: var(--zone-project);
   background: var(--zone-project);
 }
 
-/* 1-line Window Volume Split */
-.volume-split {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.volume-split-bar {
-  display: flex;
-  width: 100%;
-  height: 6px;
-  border-radius: 3px;
-  overflow: hidden;
-  background: var(--input-bg);
-}
-
-.volume-split-seg {
-  height: 100%;
-  min-width: 2px;
-}
-
+/* Window volume zone percentages */
 .volume-split-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 12px;
-  font-size: 0.74rem;
+  gap: 6px 12px;
+  font-size: 0.76rem;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -478,11 +518,6 @@ main {
   align-items: center;
   gap: 6px;
   font-size: 0.78rem;
-}
-
-.period-tags-label {
-  color: var(--text-muted);
-  font-weight: 600;
 }
 
 .tag-summary {
@@ -643,9 +678,25 @@ main {
 }
 
 /* Session screen: stats & details */
-.session-section {
+.session-details-panel {
   display: flex;
   flex-direction: column;
+  gap: 12px;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.session-details-panel.hidden {
+  display: none;
+}
+
+.rating-row {
+  display: grid;
+  grid-template-columns: 50px 1fr;
+  align-items: center;
+  gap: 8px;
 }
 
 .session-stats-card {
@@ -655,7 +706,7 @@ main {
   padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .empty-session-hint {
@@ -665,32 +716,23 @@ main {
   padding: 8px 0;
 }
 
-.stats-headline {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-}
-
-.stat-metric {
-  background: var(--input-bg);
-  border-radius: 8px;
-  padding: 8px 10px;
+.stats-strip {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.stat-value {
-  font-size: 1rem;
-  font-weight: 700;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  font-size: 0.84rem;
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
-.stat-label {
-  font-size: 0.72rem;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
+.stat-num {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.stats-sep {
+  opacity: 0.5;
 }
 
 /* 2D Live Session Compass */
@@ -746,6 +788,30 @@ main {
 }
 
 .compass-box-label.zone-project {
+  fill: var(--zone-project);
+}
+
+.compass-box-grade {
+  font-size: 7px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.compass-box-grade.zone-easy {
+  fill: var(--zone-easy);
+}
+
+.compass-box-grade.zone-capacity {
+  fill: var(--zone-capacity);
+}
+
+.compass-box-grade.zone-strength {
+  fill: var(--zone-strength);
+}
+
+.compass-box-grade.zone-project {
   fill: var(--zone-project);
 }
 
@@ -831,26 +897,11 @@ main {
   stroke: var(--zone-project);
 }
 
-.compass-now-label {
-  fill: var(--text);
-  font-size: 8.5px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-}
-
 /* Active session 4-row block hints */
 .block-hints {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-}
-
-.block-hints-title {
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
+  gap: 5px;
 }
 
 .block-hint-row {
@@ -858,12 +909,11 @@ main {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 5px 8px;
   border-radius: 8px;
   background: var(--input-bg);
   border: 1px solid transparent;
   font-size: 0.78rem;
-  flex-wrap: wrap;
 }
 
 .block-hint-row.status-in-zone.zone-easy,
@@ -894,86 +944,25 @@ main {
   opacity: 0.55;
 }
 
-.block-hint-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
-
 .block-hint-name {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   font-weight: 700;
   color: var(--text);
+  flex: none;
 }
 
 .block-hint-text {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   text-align: right;
-  flex: 1;
-  min-width: 110px;
+  min-width: 0;
 }
 
 .block-hint-row.status-in-zone .block-hint-text,
 .block-hint-row.status-on-track .block-hint-text {
   color: var(--text);
-  font-weight: 600;
-}
-
-.grade-zone-badge {
-  font-size: 0.72rem;
-  font-weight: 700;
-  padding: 1px 6px;
-  border-radius: 5px;
-  border: 1px solid var(--border);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.grade-zone-badge.zone-easy {
-  background: rgba(16, 185, 129, 0.14);
-  border-color: rgba(16, 185, 129, 0.4);
-  color: var(--zone-easy);
-}
-
-.grade-zone-badge.zone-capacity {
-  background: rgba(56, 189, 248, 0.14);
-  border-color: rgba(56, 189, 248, 0.4);
-  color: var(--zone-capacity);
-}
-
-.grade-zone-badge.zone-strength {
-  background: rgba(245, 158, 11, 0.14);
-  border-color: rgba(245, 158, 11, 0.4);
-  color: var(--zone-strength);
-}
-
-.grade-zone-badge.zone-project {
-  background: rgba(239, 68, 68, 0.14);
-  border-color: rgba(239, 68, 68, 0.4);
-  color: var(--zone-project);
-}
-
-/* Completed session zone summary & calibrated gym grade guide */
-.session-zone-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.gym-grade-guide {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-  font-size: 0.74rem;
-}
-
-.gym-grade-guide-label {
-  color: var(--text-muted);
   font-weight: 600;
 }
 
@@ -1046,9 +1035,9 @@ main {
   background: var(--input-bg);
   border: 1px solid var(--border);
   color: var(--text);
-  min-height: 44px;
-  padding: 10px 8px;
-  font-size: 0.9rem;
+  min-height: 40px;
+  padding: 8px 6px;
+  font-size: 0.88rem;
   font-weight: 600;
   border-radius: 10px;
   cursor: pointer;
@@ -1279,8 +1268,8 @@ main {
   max-width: var(--app-width);
   border-bottom-left-radius: 20px;
   border-bottom-right-radius: 20px;
-  padding: 20px;
-  padding-top: calc(20px + var(--safe-top));
+  padding: 16px 20px 20px;
+  padding-top: calc(16px + var(--safe-top));
   padding-left: calc(20px + var(--safe-left));
   padding-right: calc(20px + var(--safe-right));
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
@@ -1293,7 +1282,7 @@ main {
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 14px;
 }
 
 .modal-overlay.active .modal-sheet {
@@ -1304,11 +1293,51 @@ main {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 10px;
+}
+
+.modal-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .modal-title {
   font-size: 1.1rem;
   font-weight: 700;
+}
+
+.kind-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 5px 10px 5px 12px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.kind-toggle:active {
+  border-color: var(--primary);
+}
+
+.kind-toggle .group-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  transition: transform 0.15s ease;
+}
+
+.kind-toggle.collapsed .group-chevron {
+  transform: rotate(-90deg);
+}
+
+.kind-picker-panel.hidden {
+  display: none;
 }
 
 /* Same size as the menu button, so it's as easy to hit */
@@ -1330,18 +1359,18 @@ main {
   height: 22px;
 }
 
-/* The attempt form: the same 20px between every section */
+/* The attempt form: compact, uniform spacing between every section */
 #attemptForm,
 .activity-fields {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 14px;
 }
 
 .form-group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 label {
@@ -1368,61 +1397,6 @@ input[type='number'] {
 input[type='text']:focus,
 input[type='number']:focus {
   border-color: var(--primary);
-}
-
-/* Collapsible accordion (Session details & Attempt Kind bar) */
-.context-accordion-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  background: var(--card-bg);
-  border: 1px solid var(--border);
-  padding: 10px 12px;
-  border-radius: 10px;
-  cursor: pointer;
-  -webkit-user-select: none;
-  user-select: none;
-}
-
-.modal-sheet .context-accordion-header {
-  background: var(--input-bg);
-  border-radius: 8px;
-}
-
-.context-summary {
-  font-size: 0.9rem;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.context-accordion-header.collapsed .group-chevron {
-  transform: rotate(-90deg);
-}
-
-.context-collapsible-body {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  background: var(--card-bg);
-  border: 1px solid var(--border);
-  border-top: none;
-  padding: 12px;
-  border-bottom-left-radius: 10px;
-  border-bottom-right-radius: 10px;
-  margin-top: -1px;
-}
-
-.modal-sheet .context-collapsible-body {
-  background: var(--input-bg);
-  border-bottom-left-radius: 8px;
-  border-bottom-right-radius: 8px;
-  /* joins the kind bar above it (cancels the group's 8px gap) */
-  margin-top: -8px;
-}
-
-.context-collapsible-body.hidden {
-  display: none;
 }
 
 .activity-picker {
