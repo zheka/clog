@@ -47,23 +47,29 @@ common situations:
 Every attempt's `grade` string is parsed onto a normalized step scale where `1.0` ≈ one full
 boulder-grade step (or one full UIAA number / two French sub-grades):
 
-| Format         | Examples                           | Family    | Step rule                                 |
-| -------------- | ---------------------------------- | --------- | ----------------------------------------- |
-| V-scale        | `v5`, `V4+`, `v4/v5`               | `v`       | `1.0` per V-grade (`±` = `±0.3`)          |
-| French         | `6a`, `6b+`, `6b/6c`               | `french`  | `0.5` per sub-grade (`6a` → `6b` = `1.0`) |
-| YDS            | `5.11a`, `5.10+`                   | `yds`     | `0.25` per letter (`a/b/c/d`)             |
-| UIAA / numeric | `6-`, `7`, `7/7+`, `7+/8-`         | `numeric` | `1/3` per `±`, midpoint for `/`           |
-| Numbered color | `7 - grey`, `6: brown`, `5 (blue)` | `numeric` | Leading number parsed as `numeric`        |
-| Opaque / color | `yellow`, `brown`, `grey`, `comp`  | `null`    | Ordered via pairwise inference (below)    |
+| Format         | Examples                           | Family    | Step rule                                                           |
+| -------------- | ---------------------------------- | --------- | ------------------------------------------------------------------- |
+| V-scale        | `v5`, `V4+`, `v4/v5`               | `v`       | `1.0` per V-grade (`±` = `±0.3`)                                    |
+| French         | `6a`, `6b+`, `6b/6c`               | `french`  | `0.5` per sub-grade (`6a` → `6b` = `1.0`, `3 · num + sub/2`)        |
+| YDS            | `5.11a`, `5.10+`, `5.10-`          | `yds`     | `0.25` per letter (`a=0, b=0.25, c=0.5, d=0.75`; `-=-0.25, +=0.75`) |
+| UIAA / numeric | `6-`, `7`, `7/7+`, `7+/8-`         | `numeric` | `1/3` per `±`, midpoint for `/`                                     |
+| Numbered color | `7 - grey`, `6: brown`, `5 (blue)` | `numeric` | Leading number parsed as `numeric` (separator `-` is not UIAA)      |
+| Opaque / color | `yellow`, `brown`, `grey`, `comp`  | `null`    | Ordered via pairwise inference (below)                              |
 
-**Scale grouping:**
+**Scale grouping & dominant family:**
 
 - `kilter` shares one global scale across all locations.
 - All other activities (`boulder`, `route`) have one scale per `(activity, location)`.
+- A scale adopts a parsed `family` only when the most frequent parsed family covers **≥ 50%** of
+  attempts in the active pool (falling back to all-time attempts). Otherwise `family === null`
+  and all grades on that scale use opaque ordering. Unparseable outlier labels on a parsed scale
+  (e.g. `comp` in a numeric gym) are excluded from `maxSent`/calibration and receive neutral
+  $\Delta = 0$.
 - **Standard systems vs. gym-local circuits:** `v`, `french`, `yds`, and UIAA (a `numeric`
-  scale where at least one grade uses `+`, `-`, or `/`) are recognized as standard cross-gym
-  systems that may share a calibration prior within the same activity. Plain integers (`1..8`)
-  and opaque color labels stay strictly gym-local.
+  scale where at least one grade is a pure UIAA modifier/split matching `+`, `-`, or `/`,
+  excluding separator dashes in numbered colors like `7 - grey`) are recognized as standard
+  cross-gym systems that may share a calibration prior within the same activity. Plain integers
+  (`1..8`), numbered colors, and opaque color labels stay strictly gym-local.
 
 ### 2. Ordering opaque / color grades (no numeric prefixes needed)
 
@@ -127,8 +133,12 @@ $$P(\text{send} \mid \Delta) = \sigma(a_s + b_s \Delta), \qquad P(\text{flash/on
   - `route`: `send (a = -1.1, b = -2.0)`, `flash (a = -2.9, b = -2.2)`
     _(at $\Delta = 0$: ~25% send / 5% onsight; at $\Delta = -1$: ~70% / 35%; at $\Delta = -2$: ~95% / 80%)_
 - **Personal fit:** once an activity has enough benchmark data (≥ 15 non-working attempts and
-  ≥ 5 fails across its benchmark scales), `(a, b)` are fitted via MAP logistic regression
-  (Newton-Raphson / IRLS with L2 prior weight `0.5` toward the default prior).
+  ≥ 5 fails across its benchmark scales), `(a, b)` for each curve are fitted via MAP logistic
+  regression maximizing the L2-penalized log-likelihood with prior weight $\tau = 0.5$ toward
+  the default prior $(a_0, b_0)$:
+  $$\mathcal{L}(a, b) = \sum_{i=1}^{N} \Big[y_i \log \sigma(a + b \Delta_i) + (1 - y_i) \log\big(1 - \sigma(a + b \Delta_i)\big)\Big] - \frac{\tau}{2}\big((a - a_0)^2 + (b - b_0)^2\big)$$
+  solved by Newton-Raphson (up to 25 iterations, stopping at $|\Delta a| + |\Delta b| < 10^{-7}$),
+  with slope clamped to $b \le -0.2$ to preserve monotonicity.
 
 ### 5. Calibrating uncalibrated scales (`M_L`)
 
@@ -138,29 +148,34 @@ or a route gym with only onsights so far), we estimate the single scalar $M_L \g
 
 $$\mathcal{J}(M) = \sum_{i \in L} \ell(\text{outcome}_i \mid v_i - M) - \lambda (M - M_{\text{prior}})^2$$
 
-over $M \in [\text{maxSent}_L,\; \text{maxSent}_L + \text{maxShift}]$, where:
+over $M \in [\text{maxSent}_L,\; \max(\text{maxSent}_L, M_{\text{prior}}) + \text{maxShift}]$
+(using a 0.05-step grid search refined by 24 iterations of golden-section search), where:
 
-- `flash` / `onsight`: $\log p_f$
+- `flash` / `onsight`: $\log \max(0.001,\; p_f)$
 - `send`: $\log \max(0.001,\; p_s - p_f)$
 - `fail`: $\log \max(0.001,\; 1 - p_s)$
 - `working`: $0.25 \cdot \log \max(0.001,\; 1 - p_s)$ _(weak evidence of limit work, not cruising)_
 - `maxShift`: `3.0` for boulders/kilter, `1.5` for routes.
 - **Prior center $M\_{\text{prior}}$:**
   - If $L$ uses a standard system (`v`, `french`, `yds`, UIAA), compute a shared standard-system
-    anchor from calibrated benchmarks in that system (or pooled non-benchmark attempts if none
-    are calibrated yet) and set $M_{\text{prior}} = \max(\text{maxSent}_L, M_{\text{shared}})$.
-  - Otherwise (gym-local integers or colors), $M_{\text{prior}} = \text{maxSent}_L$.
+    anchor $M_{\text{shared}}$ from the mean of calibrated benchmarks in `(activity, system)`
+    (preferring recent 12w benchmarks), or—when no benchmarks exist yet and **≥ 2** scales share
+    that `(activity, system)`—by running the same 1D calibration on their pooled active-pool
+    attempts. Then set $M_{\text{prior}} = \max(\text{maxSent}_L, M_{\text{shared}})$.
+  - Otherwise (gym-local integers, numbered colors, opaque colors, or a sole non-benchmark scale
+    in its system), $M_{\text{prior}} = \text{maxSent}_L$.
 - **Regularization $\lambda$:** light when the gym has failures (`0.15`, letting observed
   send/fail rates locate $M_L$ accurately); stronger when `fails === 0` (`1.0` standalone, `4.0`
   with a shared standard-system prior) so all-flash / all-onsight visits stay cleanly bounded.
 
 ### 6. Aging old unvisited gyms as you progress
 
-If an uncalibrated scale $L$ has **no attempts in the last 12 weeks** (e.g. a trip gym from
-months ago), its outcomes reflect your ability _at the time of the trip_. To keep historical
-sessions anchored to your **current** ability as you improve, we add the average positive
-progression of same-activity benchmark scales that existed both around $L$'s last visit and in
-the current 12-week window:
+If a scale $L$ has **no attempts in the last 12 weeks** (e.g. a trip gym from months ago), its
+outcomes reflect your ability _at the time of the trip_. To keep historical sessions anchored to
+your **current** ability as you improve, we match every same-activity benchmark scale $B$ that
+both has attempts in the current 12-week window and had ≥ 1 sent attempt in the contemporaneous
+window $[\text{lastVisit}_L - 84\text{d},\; \text{lastVisit}_L + 14\text{d}]$ (where
+`AGING_GRACE_DAYS = 14`), and add their average positive progression:
 
 $$M_L \leftarrow M_L + \overline{\max\!\big(0,\; M_B^{\text{now}} - M_B^{\text{at visit}}\big)}$$
 
@@ -209,9 +224,17 @@ genuinely orthogonal periodization axes:
   - **Capacity** (sky blue): $-1.75 < \Delta \le -0.5$ ($30\text{–}65\%$ max)
   - **Strength / Power** (amber): $-0.5 < \Delta \le +0.25$ ($65\text{–}105\%$ max)
   - **Projecting** (red): $\Delta > +0.25$ ($> 105\%$ max)
-- **Peak intensity:** mean effective difficulty of the top 25% hardest attempts in the session
-  (using `0.25 · g` for untagged `working`, full `g` for sends, fails, and tagged `working`),
-  so mixed sessions with warmups still show whether you touched limit grades.
+- **Peak intensity:** mean effective difficulty of the top $k = \max(1,\; \lceil 0.25 \cdot n \rceil)$
+  hardest attempts in the session (using `0.25 · g` for untagged `working`, full `g` for sends,
+  fails, and tagged `working`), rounded to `% max`, so mixed sessions with warmups still show
+  whether you touched limit grades.
+- **Session mode & projecting flag:**
+  - `sendPct` = $\text{round}(100 \cdot \frac{F + S}{n})$
+  - `isProjecting` = `sendPct < 20 && peakDifficultyPct >= 100`
+  - `mode`: `project` if `isProjecting` or `difficultyPct > 105`; else `strength` if
+    `difficultyPct >= 65`; else `capacity` if `difficultyPct >= 30`; else `easy`.
+- **Recent 8-week median Volume (`recentMedianVolume`):** median non-empty session Volume over
+  the last 8 weeks (`56` days), computed when ≥ 3 sessions fall in that window.
 
 _(Total grade-weighted `Load` can remain as a combined session stress figure where useful,
 while the Home periodization card plots uncoupled **Intensity** over **Zone-Stacked Volume**.)_
@@ -261,22 +284,34 @@ right now** and **what to climb next (grade + remaining volume) to land in each 
      - **Capacity** (sky blue): Peak `25–70%`, Volume `20–38`
      - **Strength / Power** (amber): Peak `70–108%`, Volume `14–28`
      - **Projecting** (red): Peak `108–145%`, Volume `8–20`
-   - Faint muted background dots show your recent sessions for personal reference context.
-   - A dashed **session trail** (e.g., checkpoints through the session) leads to a highlighted
-     **current-session marker** (`NOW` on active sessions; final position on past sessions).
-3. **4-row Block Hints (`To finish as…`, shown on active sessions):**
+   - Faint muted background dots show up to **20** recent non-empty sessions within **±84 days**
+     of the current session for personal reference context.
+   - A dashed **session trail** connects cumulative checkpoints `(peakDifficultyPct, volume)`
+     through the session (every attempt `1..n` for $n \le 4$; quartiles `25% / 50% / 75% / 100%`
+     for $n > 4$) leading to a highlighted **current-session marker** (`NOW` on active sessions;
+     final position on past sessions).
+3. **4-row Block Hints (`To finish this session as…`, shown on active sessions):**
    - Each row pairs the block name with **this gym's calibrated grade range** derived directly
      from $M_L$ (formatted in the gym's own scale—plain integers, UIAA, V-scale, French, YDS,
-     or inferred color names—so no mental conversion is needed), plus a dynamic action hint
-     scaled to the session's active activity (`tries` for boulder/kilter, `routes` divided by
-     `3` for route):
-     - **Deload** (e.g. `≤ 5`): `In zone ✓` / `Stop soon (+N easy)` / `Passed (already touched harder grades)`
-     - **Capacity** (e.g. `6`): `In zone ✓` / `+N–M tries on 6 (keep high send%)` / `High intensity — Strength/Project track`
-     - **Strength** (e.g. `7`): `In zone ✓` / `+N–M tries on 7` (highlighted when currently on track)
-     - **Project** (e.g. `8+`): `In zone ✓` / `Switch to 8+ now (+N–M tries while fresh)` / `High volume — save for fresh day`
-   - On **completed / past sessions**, the live `"To finish as…"` instructions collapse into a
-     compact zone-volume breakdown (`Easy · Capacity · Strength · Project`) and mode summary.
-4. **Outcome mix bar, zone-colored grade spread, and top tags** below.
+     numbered colors, or inferred color names—so no mental conversion is needed), plus a dynamic
+     action hint scaled to the latest attempt's activity (`tries` for boulder/kilter, `routes`
+     divided by `3` for route):
+     - **Deload** (target Peak `0–35%`, Vol `0–15`): `Passed` if `Peak > 35%` or `Vol > 15`;
+       otherwise `In zone ✓` (switching to `Stop soon (+N easy max)` once `Vol ≥ 8`).
+     - **Capacity** (target Peak `25–70%`, Vol `20–38`, steering range `20–30`): `Passed` if
+       `Peak > 70%` or `Vol > 38`; `In zone ✓` if `Vol ≥ 20` and `Peak ≥ 25%`; otherwise
+       `+N–M tries on <grade> (keep high send%)` (`on-track` when `Peak ≥ 25%`).
+     - **Strength** (target Peak `70–108%`, Vol `14–28`, steering range `14–24`): `Passed` if
+       `Peak > 108%` or `Vol > 28`; `In zone ✓` if `Vol ≥ 14` and `Peak ≥ 70%`; otherwise
+       `+N–M tries on <grade>` (`on-track` when `Peak ≥ 70%`).
+     - **Project** (target Peak `108–145%`, Vol `8–20`, steering range `8–16`): `Passed` if
+       `Vol > 20` (`High volume — save for fresh day`); `In zone ✓` if `Vol ≥ 8` and
+       `Peak ≥ 108%`; otherwise `Switch to <grade> now (+N–M tries while fresh)` (or
+       `+N–M tries on <grade>` once `Peak ≥ 108%`).
+   - On **completed / past sessions**, the live `"To finish this session as…"` instructions
+     collapse into a compact zone-volume breakdown (`Easy · Capacity · Strength · Project`) and
+     calibrated gym grade guide (`Gym scale: Easy · Cap · Str · Proj`).
+4. **Outcome mix bar, zone-colored grade spread (using inferred color order), and top tags** below.
 
 ---
 
@@ -290,3 +325,37 @@ Once enough `0.2.0` sessions have `before` (`weak`/`ok`/`strong`) and `after`
 - Surface **divergence** between objective load and subjective feel (e.g. a `45% max` session
   rated `after: hard` flags accumulated fatigue or post-illness recovery; `85% max` rated
   `after: normal` signals readiness to push grades).
+
+---
+
+## Parameters reference
+
+All predefined constants live in `src/core/stats.ts` (with display thresholds in
+`src/ui/PeriodGraph.tsx` and `src/ui/SessionScreen.tsx`):
+
+| Category    | Parameter             | Value                                                                                      | Role                                                              |
+| ----------- | --------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| Windows     | `BASELINE_DAYS`       | `84` days (12w)                                                                            | Active baseline, benchmark pool & curve fit window                |
+| Windows     | `MEDIAN_WINDOW_DAYS`  | `56` days (8w)                                                                             | Median Volume/Load reference line (requires ≥ 3 sessions)         |
+| Windows     | `AGING_GRACE_DAYS`    | `14` days                                                                                  | Post-visit match window `[lastVisit - 84d, lastVisit + 14d]`      |
+| Windows     | `MAX_LINE_GAP_MS`     | `10` days                                                                                  | Breaks Intensity polyline on Home across long rest gaps           |
+| Windows     | Compass context       | `±84` days, max `20`                                                                       | Faint recent-session dots on the 2D Session Compass               |
+| Parsing     | Dominant family       | `≥ 50%` attempts                                                                           | Minimum parsed share before falling back to opaque color order    |
+| Color order | Hardness weights      | `F=0, S=0.5, W=0.9, X=1.0`, `+0.35 / (n+1)`                                                | Smoothed empirical hardness $h(g)$                                |
+| Color order | Pairwise hardness     | `1.2 · √min(n_A, n_B, 6)`                                                                  | Scales hardness votes against `±1` within-session order votes     |
+| Benchmark   | Qualification         | `≥ 2` sessions, `≥ 3` fails, `≥ 1` send                                                    | Anchors scale directly to 12w `maxSent`                           |
+| Curves      | Personal MAP gate     | `≥ 15` non-working, `≥ 5` fails                                                            | Minimum benchmark data per activity to fit `(a, b)`               |
+| Curves      | MAP prior & clamp     | `τ = 0.5`, `b ≤ -0.2`, `≤ 25` iters                                                        | L2 shrinkage toward default curve; guarantees monotonicity        |
+| Curves      | Boulder/Kilter prior  | `send (-2.0, -1.6)`, `flash (-3.4, -1.8)`                                                  | Default logistic outcome curves                                   |
+| Curves      | Route prior           | `send (-1.1, -2.0)`, `flash (-2.9, -2.2)`                                                  | Default logistic outcome curves                                   |
+| Calibration | `maxShift`            | `3.0` (boulder/kilter), `1.5` (route)                                                      | Search width above `max(maxSent, M_prior)`                        |
+| Calibration | Regularization `λ`    | `0.15` (fails > 0), `1.0` (standalone), `4.0` (shared)                                     | Quadratic penalty toward $M_{\text{prior}}$                       |
+| Calibration | Working & floor       | `0.25` weight, `0.001` prob floor                                                          | Weak fail evidence for `working`; prevents `-∞` log               |
+| Effort      | `ACTIVITY_WEIGHTS`    | `boulder=1`, `kilter=1`, `route=3`                                                         | Boulder-equivalent Volume & Load weight (route hints `÷ 3`)       |
+| Effort      | Outcome weights       | `send/flash/onsight=1.0`, `fail=0.8`, `working+tags=0.5`, `working=0.25`                   | Attempt Volume; untagged `working` also scales difficulty `×0.25` |
+| Effort      | `MAX_GRADE_FACTOR`    | `1.5` (`g(Δ) = min(1.5, 2^Δ)`)                                                             | Exponential difficulty cap above max                              |
+| Zones       | Attempt `Δ` cutoffs   | `≤ -1.75` Easy, `≤ -0.5` Cap, `≤ +0.25` Str, `> +0.25` Proj                                | Zone-stacked bars, grade badges, grade spread colors              |
+| Zones       | Peak slice            | `max(1, ceil(0.25 · n))`                                                                   | Top-25% hardest attempts for Peak `% max`                         |
+| Zones       | Home bands & modes    | `0–30%` / `30–65%` / `65–105%` / `105–150%`                                                | Top-track bands & dot mode colors                                 |
+| Zones       | Projecting hollow dot | `send% < 20%` and `Peak ≥ 100%`                                                            | Hollow ring vs solid dot on Home & Compass                        |
+| Compass     | `BLOCK_TARGETS`       | Deload `0–35% × 0–15`; Cap `25–70% × 20–38`; Str `70–108% × 14–28`; Proj `108–145% × 8–20` | Shaded boxes & live hint thresholds                               |
