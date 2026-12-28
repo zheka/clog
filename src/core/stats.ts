@@ -1,9 +1,9 @@
 import { config, outcomeCategory, type AppConfig } from '../config';
 import { getField } from './attempt';
 import { formatDay, sessionActivities } from './sessions';
-import type { Attempt, Rating, Session } from './types';
+import type { Attempt, Category, Rating, Session } from './types';
 
-/** Relative total-work weight per attempt by activity for cross-activity Load. */
+/** Relative total-work weight per attempt by activity for cross-activity Load & Volume. */
 export const ACTIVITY_WEIGHTS: Record<string, number> = {
   boulder: 1,
   kilter: 1,
@@ -17,8 +17,22 @@ export function attemptWeight(activity: string): number {
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Recent window (12 weeks) used to anchor each scale's current max sent grade. */
 const BASELINE_DAYS = 84;
+/** Recent window (8 weeks) used for median Load / Volume reference lines. */
+const MEDIAN_WINDOW_DAYS = 56;
+/** Grace window after an old gym's last visit when matching contemporaneous benchmarks. */
+const AGING_GRACE_DAYS = 14;
 /** Cap on projecting above current max sent grade (1.5x at +0.6+ grades). */
 const MAX_GRADE_FACTOR = 1.5;
+
+export type IntensityZone = 'easy' | 'capacity' | 'strength' | 'project';
+export const INTENSITY_ZONES: readonly IntensityZone[] = [
+  'easy',
+  'capacity',
+  'strength',
+  'project',
+];
+
+export type StandardSystem = 'v' | 'french' | 'yds' | 'uiaa';
 
 export interface ParsedGrade {
   family: 'v' | 'french' | 'numeric' | 'yds';
@@ -26,10 +40,38 @@ export interface ParsedGrade {
   value: number;
 }
 
+export interface LogisticCurve {
+  a: number;
+  b: number;
+}
+
+export interface ActivityOutcomeCurves {
+  send: LogisticCurve;
+  flash: LogisticCurve;
+}
+
+const DEFAULT_BOULDER_CURVES: ActivityOutcomeCurves = {
+  send: { a: -2.0, b: -1.6 },
+  flash: { a: -3.4, b: -1.8 },
+};
+
+const DEFAULT_ROUTE_CURVES: ActivityOutcomeCurves = {
+  send: { a: -1.1, b: -2.0 },
+  flash: { a: -2.9, b: -2.2 },
+};
+
+function defaultCurves(activity: string): ActivityOutcomeCurves {
+  return activity === 'route' ? DEFAULT_ROUTE_CURVES : DEFAULT_BOULDER_CURVES;
+}
+
 const V_GRADE = /^v(\d+)([+-])?$/i;
 const FRENCH_GRADE = /^(\d+)([abc])(\+)?$/i;
 const NUMERIC_GRADE = /^(\d+)([+-])?$/;
 const YDS_GRADE = /^5\.(\d+)([abcd+-])?$/i;
+/** Numbered color / labelled numeric grades like `7 - grey`, `6: brown`, `5 (blue)`, `7-grey`. */
+const NUMBERED_COLOR_GRADE = /^(\d+)([+-])?(?:\s*[-:–—]\s*|\s*\(\s*|\s+)[a-zA-Z\p{L}]/u;
+/** Pure UIAA grades with `+`, `-`, or `/` modifiers (never matches `7 - grey` separator dashes). */
+const UIAA_MARKED_GRADE = /^\d+[+-]$|^\d+[+-]?\s*\/\s*\d+[+-]?$/;
 
 const FRENCH_SUB: Record<string, number> = {
   a: 0,
@@ -71,12 +113,18 @@ function parseSingleGrade(s: string): ParsedGrade | null {
     const sign = m[2] === '+' ? 1 / 3 : m[2] === '-' ? -1 / 3 : 0;
     return { family: 'numeric', value: Number(m[1]) + sign };
   }
+  m = NUMBERED_COLOR_GRADE.exec(s);
+  if (m) {
+    const sign = m[2] === '+' ? 1 / 3 : m[2] === '-' ? -1 / 3 : 0;
+    return { family: 'numeric', value: Number(m[1]) + sign };
+  }
   return null;
 }
 
 /**
  * Parses common climbing grade strings (including same-family slash split grades like `7/7+`,
- * `6+/7-`, `v4/v5`) onto a numeric scale where 1.0 ≈ one full grade step.
+ * `6+/7-`, `v4/v5`, and numbered-color prefixes like `7 - grey`, `6: brown`, `5 (blue)`) onto a
+ * numeric scale where 1.0 ≈ one full grade step.
  */
 export function parseGradeValue(raw: string): ParsedGrade | null {
   const s = raw.trim();
@@ -87,7 +135,6 @@ export function parseGradeValue(raw: string): ParsedGrade | null {
     if (left && right && left.family === right.family) {
       return { family: left.family, value: (left.value + right.value) / 2 };
     }
-    return null;
   }
   return parseSingleGrade(s);
 }
@@ -125,30 +172,300 @@ export function compareGrades(a: string, b: string): number {
 }
 
 /** Scale grouping key: board grades (`kilter`) share one scale; gym scales are per location. */
-function scaleKey(activity: string, location: string): string {
+export function scaleKey(activity: string, location: string): string {
   return activity === 'kilter' ? 'kilter' : `${activity}\0${location}`;
 }
 
-interface ScaleBaseline {
-  /** Parsed numeric max if grades in this scale share one parsed family, else null. */
+export interface ScaleBaseline {
+  /** Parsed numeric family if grades in this scale share one dominant family, else null. */
   family: ParsedGrade['family'] | null;
+  /** Recognized cross-gym standard system, or null for gym-local circuits. */
+  standardSystem: StandardSystem | null;
+  /** Calibrated `M_L` anchor where Δ = 0 (on parsed scale when `family !== null`). */
   maxValue: number;
-  /** Ordered rank fallback for arbitrary custom grade labels. */
+  /** Ordered rank map (inferred pairwise+hardness order for opaque/color grades, natural otherwise). */
   ranks: Map<string, number>;
+  /** Distinct grades in ascending order (inferred order for opaque/color grades). */
+  orderedGrades: string[];
+  /** Calibrated `M_L` anchor on the rank scale when `family === null`. */
   maxRank: number;
+  /** Whether this scale qualified as a benchmark (≥2 sessions, ≥3 fails, ≥1 send). */
+  isBenchmark: boolean;
+  /** Most recent observed grade label per numeric value (e.g. `7` -> `"7 - grey"`). */
+  gradeLabels: Map<number, string>;
 }
 
 export interface GradeBaseline {
   scales: Map<string, ScaleBaseline>;
-  /** Reference median session load over the recent 8 weeks (`null` if < 3 sessions). */
+  /** Fitted (MAP) or default per-activity logistic outcome curves. */
+  curves: Map<string, ActivityOutcomeCurves>;
+  /** Reference median session Load over the recent 8 weeks (`null` if < 3 sessions). */
   recentMedianLoad: number | null;
+  /** Reference median session Volume over the recent 8 weeks (`null` if < 3 sessions). */
+  recentMedianVolume: number | null;
+}
+
+interface ScaleAttemptRecord {
+  sessionId: string;
+  sessionMs: number;
+  grade: string;
+  category: Category;
+  isFlash: boolean;
+}
+
+interface ValuedAttempt {
+  v: number;
+  category: Category;
+  isFlash: boolean;
+}
+
+function sigmoid(z: number): number {
+  const clamped = Math.max(-40, Math.min(40, z));
+  return 1 / (1 + Math.exp(-clamped));
 }
 
 /**
- * Builds the current recent-max grade baseline per `(activity, location)` (and globally for
- * `kilter`), anchored to max **sent** grade in the last 12 weeks (falling back to all-time sent,
- * then all-time attempted). Measuring every session against this current baseline lets old
- * sessions naturally drop to deload level as you improve.
+ * Infers easiest-to-hardest order for opaque / color grades without numeric prefixes by
+ * combining within-session first-appearance precedence and empirical outcome hardness.
+ */
+function inferOpaqueGradeOrder(records: readonly ScaleAttemptRecord[]): {
+  ordered: string[];
+  ranks: Map<string, number>;
+} {
+  const gradeSet = new Set<string>();
+  const bySession = new Map<string, string[]>();
+  const stats = new Map<string, { f: number; s: number; x: number; w: number; n: number }>();
+
+  for (const r of records) {
+    gradeSet.add(r.grade);
+    let seq = bySession.get(r.sessionId);
+    if (!seq) {
+      seq = [];
+      bySession.set(r.sessionId, seq);
+    }
+    if (!seq.includes(r.grade)) seq.push(r.grade);
+
+    let st = stats.get(r.grade);
+    if (!st) {
+      st = { f: 0, s: 0, x: 0, w: 0, n: 0 };
+      stats.set(r.grade, st);
+    }
+    if (r.isFlash) st.f++;
+    else if (r.category === 'success') st.s++;
+    else if (r.category === 'failure') st.x++;
+    else st.w++;
+    st.n++;
+  }
+
+  const grades = [...gradeSet];
+  if (grades.length <= 1) {
+    return { ordered: grades, ranks: new Map(grades.map((g, i) => [g, i])) };
+  }
+
+  const orderVotes = new Map<string, Map<string, number>>();
+  const addVote = (a: string, b: string, delta: number) => {
+    let row = orderVotes.get(a);
+    if (!row) {
+      row = new Map();
+      orderVotes.set(a, row);
+    }
+    row.set(b, (row.get(b) ?? 0) + delta);
+  };
+
+  for (const seq of bySession.values()) {
+    for (let i = 0; i < seq.length; i++) {
+      for (let j = i + 1; j < seq.length; j++) {
+        addVote(seq[i], seq[j], 1);
+        addVote(seq[j], seq[i], -1);
+      }
+    }
+  }
+
+  const hardness = new Map<string, number>();
+  for (const g of grades) {
+    const st = stats.get(g)!;
+    hardness.set(g, (0.5 * st.s + 1.0 * st.x + 0.9 * st.w + 0.35) / (st.n + 1));
+  }
+
+  const scores = new Map<string, number>();
+  for (const g of grades) {
+    const hg = hardness.get(g)!;
+    const ng = stats.get(g)!.n;
+    let score = 0;
+    for (const o of grades) {
+      if (o === g) continue;
+      const ord = orderVotes.get(o)?.get(g) ?? 0;
+      const ho = hardness.get(o)!;
+      const no = stats.get(o)!.n;
+      const hardVote = (hg - ho) * Math.sqrt(Math.min(no, ng, 6)) * 1.2;
+      score += Math.tanh(ord + hardVote);
+    }
+    scores.set(g, score);
+  }
+
+  const ordered = [...grades].sort((a, b) => {
+    const ds = scores.get(a)! - scores.get(b)!;
+    if (Math.abs(ds) > 1e-12) return ds;
+    const dh = hardness.get(a)! - hardness.get(b)!;
+    if (Math.abs(dh) > 1e-12) return dh;
+    return compareGrades(a, b);
+  });
+
+  return { ordered, ranks: new Map(ordered.map((g, i) => [g, i])) };
+}
+
+/** MAP logistic regression via Newton-Raphson with L2 prior weight toward `prior`. */
+function fitMapLogistic(
+  samples: readonly { delta: number; y: number }[],
+  prior: LogisticCurve,
+  priorWeight = 0.5,
+): LogisticCurve {
+  let a = prior.a;
+  let b = prior.b;
+  for (let iter = 0; iter < 25; iter++) {
+    let ga = -priorWeight * (a - prior.a);
+    let gb = -priorWeight * (b - prior.b);
+    let haa = priorWeight;
+    let hab = 0;
+    let hbb = priorWeight;
+    for (const { delta, y } of samples) {
+      const p = sigmoid(a + b * delta);
+      const err = y - p;
+      const w = p * (1 - p);
+      ga += err;
+      gb += err * delta;
+      haa += w;
+      hab += w * delta;
+      hbb += w * delta * delta;
+    }
+    const det = haa * hbb - hab * hab;
+    if (det <= 1e-12) break;
+    const da = (hbb * ga - hab * gb) / det;
+    const db = (haa * gb - hab * ga) / det;
+    a += da;
+    b += db;
+    if (Math.abs(da) + Math.abs(db) < 1e-7) break;
+  }
+  return { a, b: Math.min(-0.2, b) };
+}
+
+/**
+ * Estimates scalar `M_L` over `[lo, hi]` by maximizing regularized log-likelihood of observed
+ * outcomes under `curves`, regularized toward `mPrior` with penalty `lambda * (M - mPrior)^2`.
+ */
+function calibrateM(
+  attempts: readonly ValuedAttempt[],
+  curves: ActivityOutcomeCurves,
+  lo: number,
+  hi: number,
+  mPrior: number,
+  lambda: number,
+): number {
+  if (hi <= lo) return lo;
+
+  const objective = (m: number): number => {
+    let sum = -lambda * (m - mPrior) * (m - mPrior);
+    for (const a of attempts) {
+      const delta = a.v - m;
+      const ps = sigmoid(curves.send.a + curves.send.b * delta);
+      const pf = sigmoid(curves.flash.a + curves.flash.b * delta);
+      if (a.isFlash) {
+        sum += Math.log(Math.max(0.001, pf));
+      } else if (a.category === 'success') {
+        sum += Math.log(Math.max(0.001, ps - pf));
+      } else if (a.category === 'failure') {
+        sum += Math.log(Math.max(0.001, 1 - ps));
+      } else {
+        sum += 0.25 * Math.log(Math.max(0.001, 1 - ps));
+      }
+    }
+    return sum;
+  };
+
+  const step = 0.05;
+  let bestM = lo;
+  let bestVal = objective(lo);
+  for (let m = lo + step; m <= hi + 1e-9; m += step) {
+    const clamped = Math.min(hi, m);
+    const val = objective(clamped);
+    if (val > bestVal) {
+      bestVal = val;
+      bestM = clamped;
+    }
+  }
+
+  let a = Math.max(lo, bestM - step);
+  let b = Math.min(hi, bestM + step);
+  const phi = (Math.sqrt(5) - 1) / 2;
+  let c = b - phi * (b - a);
+  let d = a + phi * (b - a);
+  let fc = objective(c);
+  let fd = objective(d);
+  for (let i = 0; i < 24; i++) {
+    if (fc > fd) {
+      b = d;
+      d = c;
+      fd = fc;
+      c = b - phi * (b - a);
+      fc = objective(c);
+    } else {
+      a = c;
+      c = d;
+      fc = fd;
+      d = a + phi * (b - a);
+      fd = objective(d);
+    }
+  }
+  return (a + b) / 2;
+}
+
+function dominantFamily(records: readonly ScaleAttemptRecord[]): ParsedGrade['family'] | null {
+  if (records.length === 0) return null;
+  const counts = new Map<ParsedGrade['family'], number>();
+  for (const r of records) {
+    const p = parseGradeValue(r.grade);
+    if (p) counts.set(p.family, (counts.get(p.family) ?? 0) + 1);
+  }
+  let best: ParsedGrade['family'] | null = null;
+  let bestCount = 0;
+  for (const [fam, count] of counts) {
+    if (count > bestCount) {
+      best = fam;
+      bestCount = count;
+    }
+  }
+  return best !== null && bestCount * 2 >= records.length ? best : null;
+}
+
+function detectStandardSystem(
+  family: ParsedGrade['family'] | null,
+  grades: readonly string[],
+): StandardSystem | null {
+  if (family === 'v' || family === 'french' || family === 'yds') return family;
+  if (family === 'numeric') {
+    for (const g of grades) {
+      if (UIAA_MARKED_GRADE.test(g.trim())) return 'uiaa';
+    }
+  }
+  return null;
+}
+
+function median(values: readonly number[]): number | null {
+  if (values.length < 3) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * Builds the calibrated cross-gym grade baseline per `(activity, location)` (and globally for
+ * `kilter`):
+ * 1. Parses grades (including numbered-color prefixes) and infers order for opaque color scales.
+ * 2. Detects 12-week benchmark scales (`>= 2` sessions, `>= 3` fails, `>= 1` send).
+ * 3. Fits per-activity MAP logistic outcome curves (falling back to universal climbing priors).
+ * 4. Calibrates non-benchmark scales via regularized log-likelihood (with shared standard-system
+ *    priors for V, French, YDS, and UIAA).
+ * 5. Ages old unvisited scales (> 12 weeks) by contemporaneous same-activity benchmark progression.
  */
 export function buildGradeBaseline(
   sessions: readonly Session[],
@@ -163,14 +480,17 @@ export function buildGradeBaseline(
   const cutoffMs = latestMs - BASELINE_DAYS * DAY_MS;
 
   interface Bucket {
-    allGrades: Set<string>;
-    recentSent: string[];
-    allSent: string[];
-    allAttempted: string[];
+    key: string;
+    activity: string;
+    records: ScaleAttemptRecord[];
+    recentRecords: ScaleAttemptRecord[];
+    lastVisitMs: number;
   }
   const buckets = new Map<string, Bucket>();
 
-  for (const s of sessions) {
+  // Sort sessions chronologically so gradeLabels naturally prefers the latest observed spelling.
+  const chrono = [...sessions].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+  for (const s of chrono) {
     const sMs = Date.parse(s.startedAt);
     const recent = sMs >= cutoffMs;
     for (const a of s.attempts) {
@@ -179,102 +499,321 @@ export function buildGradeBaseline(
       const key = scaleKey(a.activity, s.location);
       let b = buckets.get(key);
       if (!b) {
-        b = { allGrades: new Set(), recentSent: [], allSent: [], allAttempted: [] };
+        b = { key, activity: a.activity, records: [], recentRecords: [], lastVisitMs: -Infinity };
         buckets.set(key, b);
       }
-      b.allGrades.add(grade);
-      b.allAttempted.push(grade);
-      if (outcomeCategory(a.outcome, cfg) === 'success') {
-        b.allSent.push(grade);
-        if (recent) b.recentSent.push(grade);
-      }
+      const rec: ScaleAttemptRecord = {
+        sessionId: s.id,
+        sessionMs: sMs,
+        grade,
+        category: outcomeCategory(a.outcome, cfg),
+        isFlash: a.outcome === 'flash' || a.outcome === 'onsight',
+      };
+      b.records.push(rec);
+      if (recent) b.recentRecords.push(rec);
+      if (sMs > b.lastVisitMs) b.lastVisitMs = sMs;
     }
   }
 
-  const dominantFamily = (grades: readonly string[]): ParsedGrade['family'] | null => {
-    const counts = new Map<ParsedGrade['family'], number>();
-    for (const g of grades) {
-      const p = parseGradeValue(g);
-      if (p) counts.set(p.family, (counts.get(p.family) ?? 0) + 1);
+  interface WorkingScale {
+    key: string;
+    activity: string;
+    family: ParsedGrade['family'] | null;
+    standardSystem: StandardSystem | null;
+    ranks: Map<string, number>;
+    orderedGrades: string[];
+    gradeLabels: Map<number, string>;
+    hasRecent: boolean;
+    lastVisitMs: number;
+    allValued: (ValuedAttempt & { sessionMs: number })[];
+    activeValued: ValuedAttempt[];
+    maxSent: number;
+    isBenchmark: boolean;
+    activeFails: number;
+    m: number;
+  }
+
+  const working = new Map<string, WorkingScale>();
+
+  for (const b of buckets.values()) {
+    const activePool = b.recentRecords.length > 0 ? b.recentRecords : b.records;
+    const family = dominantFamily(activePool) ?? dominantFamily(b.records);
+
+    let orderedGrades: string[];
+    let ranks: Map<string, number>;
+    if (family === null) {
+      const inferred = inferOpaqueGradeOrder(b.records);
+      orderedGrades = inferred.ordered;
+      ranks = inferred.ranks;
+    } else {
+      orderedGrades = [...new Set(b.records.map((r) => r.grade))].sort(compareGrades);
+      ranks = new Map(orderedGrades.map((g, i) => [g, i]));
     }
-    let best: ParsedGrade['family'] | null = null;
-    let bestCount = 0;
-    for (const [fam, count] of counts) {
-      if (count > bestCount) {
-        best = fam;
-        bestCount = count;
+
+    const standardSystem = detectStandardSystem(family, orderedGrades);
+    const gradeLabels = new Map<number, string>();
+    const toValue = (grade: string): number | null => {
+      if (family !== null) {
+        const p = parseGradeValue(grade);
+        return p && p.family === family ? p.value : null;
+      }
+      return ranks.get(grade) ?? null;
+    };
+
+    const allValued: (ValuedAttempt & { sessionMs: number })[] = [];
+    for (const r of b.records) {
+      const v = toValue(r.grade);
+      if (v === null) continue;
+      gradeLabels.set(v, r.grade);
+      allValued.push({ v, category: r.category, isFlash: r.isFlash, sessionMs: r.sessionMs });
+    }
+
+    const activeValued: ValuedAttempt[] = [];
+    const activeSessionIds = new Set<string>();
+    let activeFails = 0;
+    let activeSends = 0;
+    let maxActiveSent = -Infinity;
+    for (const r of activePool) {
+      const v = toValue(r.grade);
+      if (v === null) continue;
+      activeValued.push({ v, category: r.category, isFlash: r.isFlash });
+      activeSessionIds.add(r.sessionId);
+      if (r.category === 'failure') activeFails++;
+      if (r.category === 'success') {
+        activeSends++;
+        if (v > maxActiveSent) maxActiveSent = v;
       }
     }
-    return best;
-  };
+
+    let maxSent = maxActiveSent;
+    if (!Number.isFinite(maxSent)) {
+      for (const a of allValued) {
+        if (a.category === 'success' && a.v > maxSent) maxSent = a.v;
+      }
+    }
+    if (!Number.isFinite(maxSent)) {
+      for (const a of activeValued) {
+        if (a.v > maxSent) maxSent = a.v;
+      }
+    }
+    if (!Number.isFinite(maxSent)) maxSent = 0;
+
+    const isBenchmark = activeSessionIds.size >= 2 && activeFails >= 3 && activeSends >= 1;
+
+    working.set(b.key, {
+      key: b.key,
+      activity: b.activity,
+      family,
+      standardSystem,
+      ranks,
+      orderedGrades,
+      gradeLabels,
+      hasRecent: b.recentRecords.length > 0,
+      lastVisitMs: b.lastVisitMs,
+      allValued,
+      activeValued,
+      maxSent,
+      isBenchmark,
+      activeFails,
+      m: maxSent,
+    });
+  }
+
+  // Step 3: Fit per-activity MAP logistic outcome curves from benchmark scales.
+  const curves = new Map<string, ActivityOutcomeCurves>();
+  const activities = new Set<string>();
+  for (const w of working.values()) activities.add(w.activity);
+
+  for (const activity of activities) {
+    const prior = defaultCurves(activity);
+    const sendSamples: { delta: number; y: number }[] = [];
+    const flashSamples: { delta: number; y: number }[] = [];
+    let failCount = 0;
+
+    for (const w of working.values()) {
+      if (w.activity !== activity || !w.isBenchmark) continue;
+      for (const a of w.activeValued) {
+        if (a.category === 'work') continue;
+        const delta = a.v - w.maxSent;
+        if (a.category === 'failure') failCount++;
+        sendSamples.push({ delta, y: a.category === 'success' ? 1 : 0 });
+        flashSamples.push({ delta, y: a.isFlash ? 1 : 0 });
+      }
+    }
+
+    if (sendSamples.length >= 15 && failCount >= 5) {
+      curves.set(activity, {
+        send: fitMapLogistic(sendSamples, prior.send, 0.5),
+        flash: fitMapLogistic(flashSamples, prior.flash, 0.5),
+      });
+    } else {
+      curves.set(activity, prior);
+    }
+  }
+
+  // Step 4a: Compute shared standard-system anchors (`(activity, standardSystem)`).
+  const stdGroups = new Map<string, WorkingScale[]>();
+  for (const w of working.values()) {
+    if (!w.standardSystem) continue;
+    const gKey = `${w.activity}\0${w.standardSystem}`;
+    let group = stdGroups.get(gKey);
+    if (!group) {
+      group = [];
+      stdGroups.set(gKey, group);
+    }
+    group.push(w);
+  }
+
+  const sharedAnchor = new Map<string, number>();
+  for (const [gKey, group] of stdGroups.entries()) {
+    const benchmarks = group.filter((w) => w.isBenchmark);
+    const recentBenchmarks = benchmarks.filter((w) => w.hasRecent);
+    const benchPool = recentBenchmarks.length > 0 ? recentBenchmarks : benchmarks;
+    if (benchPool.length > 0) {
+      const avg = benchPool.reduce((sum, w) => sum + w.m, 0) / benchPool.length;
+      sharedAnchor.set(gKey, avg);
+    } else if (group.length >= 2) {
+      const activity = group[0].activity;
+      const actCurves = curves.get(activity) ?? defaultCurves(activity);
+      const pooled: ValuedAttempt[] = [];
+      let pooledMaxSent = -Infinity;
+      let pooledFails = 0;
+      for (const w of group) {
+        for (const a of w.activeValued) {
+          pooled.push(a);
+          if (a.category === 'failure') pooledFails++;
+          if (a.category === 'success' && a.v > pooledMaxSent) pooledMaxSent = a.v;
+        }
+      }
+      if (!Number.isFinite(pooledMaxSent)) {
+        pooledMaxSent = Math.max(...group.map((w) => w.maxSent));
+      }
+      const maxShift = activity === 'route' ? 1.5 : 3.0;
+      const lambda = pooledFails > 0 ? 0.15 : 1.0;
+      sharedAnchor.set(
+        gKey,
+        calibrateM(
+          pooled,
+          actCurves,
+          pooledMaxSent,
+          pooledMaxSent + maxShift,
+          pooledMaxSent,
+          lambda,
+        ),
+      );
+    }
+  }
+
+  // Step 4b: Calibrate every non-benchmark scale `M_L`.
+  for (const w of working.values()) {
+    if (w.isBenchmark) continue;
+    const actCurves = curves.get(w.activity) ?? defaultCurves(w.activity);
+    const maxShift = w.activity === 'route' ? 1.5 : 3.0;
+    const gKey = w.standardSystem ? `${w.activity}\0${w.standardSystem}` : null;
+    const shared = gKey ? sharedAnchor.get(gKey) : undefined;
+    const mPrior = shared !== undefined ? Math.max(w.maxSent, shared) : w.maxSent;
+    const lambda = w.activeFails > 0 ? 0.15 : shared !== undefined ? 4.0 : 1.0;
+    const hi = Math.max(w.maxSent, mPrior) + maxShift;
+    w.m = calibrateM(w.activeValued, actCurves, w.maxSent, hi, mPrior, lambda);
+  }
+
+  // Step 5: Age old unvisited scales (> 12 weeks) via contemporaneous benchmark progression.
+  const recentBenchmarksByActivity = new Map<string, WorkingScale[]>();
+  for (const w of working.values()) {
+    if (!w.isBenchmark || !w.hasRecent) continue;
+    let list = recentBenchmarksByActivity.get(w.activity);
+    if (!list) {
+      list = [];
+      recentBenchmarksByActivity.set(w.activity, list);
+    }
+    list.push(w);
+  }
+
+  for (const w of working.values()) {
+    if (w.hasRecent) continue;
+    const candidates = recentBenchmarksByActivity.get(w.activity);
+    if (!candidates || candidates.length === 0) continue;
+
+    const winStart = w.lastVisitMs - BASELINE_DAYS * DAY_MS;
+    const winEnd = w.lastVisitMs + AGING_GRACE_DAYS * DAY_MS;
+    const progressions: number[] = [];
+
+    for (const b of candidates) {
+      let maxAtVisit = -Infinity;
+      for (const a of b.allValued) {
+        if (a.category === 'success' && a.sessionMs >= winStart && a.sessionMs <= winEnd) {
+          if (a.v > maxAtVisit) maxAtVisit = a.v;
+        }
+      }
+      if (Number.isFinite(maxAtVisit)) {
+        progressions.push(Math.max(0, b.m - maxAtVisit));
+      }
+    }
+
+    if (progressions.length > 0) {
+      const avgProg = progressions.reduce((sum, p) => sum + p, 0) / progressions.length;
+      w.m += avgProg;
+    }
+  }
 
   const scales = new Map<string, ScaleBaseline>();
-  for (const [key, b] of buckets.entries()) {
-    const ordered = [...b.allGrades].sort(compareGrades);
-    const ranks = new Map(ordered.map((g, idx) => [g, idx]));
-
-    const pool =
-      b.recentSent.length > 0 ? b.recentSent : b.allSent.length > 0 ? b.allSent : b.allAttempted;
-
-    const family = dominantFamily(pool) ?? dominantFamily(b.allAttempted);
-
-    let maxRank = 0;
-    let maxValue = 0;
-    if (family !== null) {
-      const inFamily = (grades: readonly string[]) =>
-        grades
-          .map((g) => parseGradeValue(g))
-          .filter((p): p is ParsedGrade => p !== null && p.family === family);
-      const anchor = inFamily(pool);
-      const source = anchor.length > 0 ? anchor : inFamily(b.allAttempted);
-      maxValue = source[0].value;
-      for (let i = 1; i < source.length; i++) {
-        if (source[i].value > maxValue) maxValue = source[i].value;
-      }
-    } else {
-      maxRank = ranks.get(pool[0]) ?? 0;
-      for (let i = 1; i < pool.length; i++) {
-        const r = ranks.get(pool[i]) ?? 0;
-        if (r > maxRank) maxRank = r;
-      }
-    }
-
-    scales.set(key, { family, maxValue, ranks, maxRank });
+  for (const w of working.values()) {
+    scales.set(w.key, {
+      family: w.family,
+      standardSystem: w.standardSystem,
+      maxValue: w.family !== null ? w.m : 0,
+      ranks: w.ranks,
+      orderedGrades: w.orderedGrades,
+      maxRank: w.family === null ? w.m : 0,
+      isBenchmark: w.isBenchmark,
+      gradeLabels: w.gradeLabels,
+    });
   }
 
-  const base: GradeBaseline = { scales, recentMedianLoad: null };
+  const base: GradeBaseline = {
+    scales,
+    curves,
+    recentMedianLoad: null,
+    recentMedianVolume: null,
+  };
 
-  // Compute recent 8-week median load for the Home baseline reference line.
-  const loadCutoffMs = latestMs - 56 * DAY_MS;
-  const recentLoads = sessions
-    .filter((s) => s.attempts.length > 0 && Date.parse(s.startedAt) >= loadCutoffMs)
-    .map((s) => computeSessionLoad(s, base, cfg).load)
-    .sort((a, b) => a - b);
-
-  if (recentLoads.length >= 3) {
-    const mid = Math.floor(recentLoads.length / 2);
-    const med =
-      recentLoads.length % 2 === 1
-        ? recentLoads[mid]
-        : (recentLoads[mid - 1] + recentLoads[mid]) / 2;
-    base.recentMedianLoad = round1(med);
+  // Compute recent 8-week median Load and Volume for the Home baseline reference lines.
+  const medianCutoffMs = latestMs - MEDIAN_WINDOW_DAYS * DAY_MS;
+  const recentNonEmpty = sessions.filter(
+    (s) => s.attempts.length > 0 && Date.parse(s.startedAt) >= medianCutoffMs,
+  );
+  const recentLoads: number[] = [];
+  const recentVolumes: number[] = [];
+  for (const s of recentNonEmpty) {
+    const m = computeSessionMetrics(s, base, cfg);
+    recentLoads.push(m.load);
+    recentVolumes.push(m.volume);
   }
+  const medLoad = median(recentLoads);
+  const medVolume = median(recentVolumes);
+  base.recentMedianLoad = medLoad !== null ? round1(medLoad) : null;
+  base.recentMedianVolume = medVolume !== null ? round1(medVolume) : null;
 
   return base;
 }
 
-function gradeDelta(attempt: Attempt, location: string, baseline: GradeBaseline): number {
+/** Calibrated relative grade `Δ = v(g) - M_L` for a grade in a given scale, or `null` if unmapped. */
+export function scaleGradeDelta(grade: string, scale: ScaleBaseline): number | null {
+  if (scale.family !== null) {
+    const parsed = parseGradeValue(grade);
+    if (parsed && parsed.family === scale.family) return parsed.value - scale.maxValue;
+    return null;
+  }
+  const rank = scale.ranks.get(grade);
+  return rank !== undefined ? rank - scale.maxRank : null;
+}
+
+export function gradeDelta(attempt: Attempt, location: string, baseline: GradeBaseline): number {
   const grade = getField(attempt, 'grade');
   if (!grade) return 0;
   const scale = baseline.scales.get(scaleKey(attempt.activity, location));
   if (!scale) return 0;
-  if (scale.family !== null) {
-    const parsed = parseGradeValue(grade);
-    if (parsed && parsed.family === scale.family) return parsed.value - scale.maxValue;
-    return 0;
-  }
-  const rank = scale.ranks.get(grade);
-  return rank !== undefined ? rank - scale.maxRank : 0;
+  return scaleGradeDelta(grade, scale) ?? 0;
 }
 
 /**
@@ -286,19 +825,46 @@ export function gradeFactor(delta: number): number {
   return Math.min(MAX_GRADE_FACTOR, Math.pow(2, delta));
 }
 
+/** Maps calibrated relative grade `Δ = v(g) - M_L` to its training intensity zone. */
+export function intensityZone(delta: number): IntensityZone {
+  if (delta <= -1.75) return 'easy';
+  if (delta <= -0.5) return 'capacity';
+  if (delta <= 0.25) return 'strength';
+  return 'project';
+}
+
+/** Classifies a session's primary intensity mode for coloring Home dots & summaries. */
+export function sessionMode(
+  difficultyPct: number,
+  peakDifficultyPct: number,
+  sendPct: number,
+): IntensityZone {
+  if ((sendPct < 20 && peakDifficultyPct >= 100) || difficultyPct > 105) return 'project';
+  if (difficultyPct >= 65) return 'strength';
+  if (difficultyPct >= 30) return 'capacity';
+  return 'easy';
+}
+
 export interface AttemptEffort {
   /** Contribution to session Load (activity-weighted exponential grade work). */
   load: number;
+  /** Uncoupled boulder-equivalent Volume (`w(activity) * o(outcome)`). */
+  volume: number;
   /** Grade-level difficulty (`1.0` = current max, `0.5` = 1 grade below, `> 1.0` = projecting). */
   difficulty: number;
+  /** Calibrated relative grade `Δ = v(g) - M_L`. */
+  delta: number;
+  /** Intensity zone from calibrated `Δ`. */
+  zone: IntensityZone;
 }
 
 /**
- * Computes an attempt's Load and Difficulty relative to the current recent max:
- * - `onsight`/`flash`/`send`: `1.0 × g(Δ)` at full grade difficulty;
- * - `fail`: `0.8 × g(Δ)` at full grade difficulty;
- * - `working` with tags (worked a crux): `0.5 × g(Δ)` at full grade difficulty;
- * - `working` without tags (checking holds / slow rehearsal): `0.25 × g(Δ)` and low difficulty.
+ * Computes an attempt's Load, Volume, Difficulty, Δ, and Intensity Zone relative to the
+ * calibrated baseline:
+ * - `onsight`/`flash`/`send`: `1.0 × w` volume, `1.0 × w × g(Δ)` load, full `g(Δ)` difficulty;
+ * - `fail`: `0.8 × w` volume, `0.8 × w × g(Δ)` load, full `g(Δ)` difficulty;
+ * - `working` with tags (crux work): `0.5 × w` volume, `0.5 × w × g(Δ)` load, full `g(Δ)` difficulty;
+ * - `working` without tags (rehearsal): `0.25 × w` volume, `0.25 × w × g(Δ)` load, `0.25 × g(Δ)` difficulty.
  */
 export function attemptEffort(
   attempt: Attempt,
@@ -306,24 +872,95 @@ export function attemptEffort(
   baseline: GradeBaseline,
   cfg: AppConfig = config,
 ): AttemptEffort {
-  const g = gradeFactor(gradeDelta(attempt, location, baseline));
+  const delta = gradeDelta(attempt, location, baseline);
+  const g = gradeFactor(delta);
+  const zone = intensityZone(delta);
   const w = attemptWeight(attempt.activity);
   const cat = outcomeCategory(attempt.outcome, cfg);
   if (cat === 'success') {
-    return { load: w * g, difficulty: g };
+    return { load: w * g, volume: w, difficulty: g, delta, zone };
   }
   if (cat === 'failure') {
-    return { load: w * 0.8 * g, difficulty: g };
+    return { load: w * 0.8 * g, volume: w * 0.8, difficulty: g, delta, zone };
   }
   const hasTags = Array.isArray(attempt.tags) && attempt.tags.length > 0;
   if (hasTags) {
-    return { load: w * 0.5 * g, difficulty: g };
+    return { load: w * 0.5 * g, volume: w * 0.5, difficulty: g, delta, zone };
   }
-  return { load: w * 0.25 * g, difficulty: 0.25 * g };
+  return { load: w * 0.25 * g, volume: w * 0.25, difficulty: 0.25 * g, delta, zone };
 }
 
 function round1(n: number): number {
   return Math.round(n * 10) / 10;
+}
+
+export interface ZoneVolume {
+  easy: number;
+  capacity: number;
+  strength: number;
+  project: number;
+}
+
+export function emptyZoneVolume(): ZoneVolume {
+  return { easy: 0, capacity: 0, strength: 0, project: 0 };
+}
+
+export interface SessionMetrics {
+  load: number;
+  volume: number;
+  difficultyPct: number;
+  peakDifficultyPct: number;
+  zones: ZoneVolume;
+}
+
+function computeSessionMetrics(
+  session: Session,
+  baseline: GradeBaseline,
+  cfg: AppConfig = config,
+): SessionMetrics {
+  if (session.attempts.length === 0) {
+    return {
+      load: 0,
+      volume: 0,
+      difficultyPct: 0,
+      peakDifficultyPct: 0,
+      zones: emptyZoneVolume(),
+    };
+  }
+  let totalLoad = 0;
+  let totalVolume = 0;
+  let weightedDifficulty = 0;
+  const zones = emptyZoneVolume();
+  const difficulties: number[] = [];
+
+  for (const a of session.attempts) {
+    const e = attemptEffort(a, session.location, baseline, cfg);
+    totalLoad += e.load;
+    totalVolume += e.volume;
+    weightedDifficulty += e.load * e.difficulty;
+    zones[e.zone] += e.volume;
+    difficulties.push(e.difficulty);
+  }
+
+  const difficulty = totalLoad > 0 ? weightedDifficulty / totalLoad : 0;
+  difficulties.sort((a, b) => b - a);
+  const topK = Math.max(1, Math.ceil(difficulties.length * 0.25));
+  let peakSum = 0;
+  for (let i = 0; i < topK; i++) peakSum += difficulties[i];
+  const peakDifficulty = peakSum / topK;
+
+  return {
+    load: round1(totalLoad),
+    volume: round1(totalVolume),
+    difficultyPct: Math.round(difficulty * 100),
+    peakDifficultyPct: Math.round(peakDifficulty * 100),
+    zones: {
+      easy: round1(zones.easy),
+      capacity: round1(zones.capacity),
+      strength: round1(zones.strength),
+      project: round1(zones.project),
+    },
+  };
 }
 
 export function computeSessionLoad(
@@ -331,19 +968,8 @@ export function computeSessionLoad(
   baseline: GradeBaseline,
   cfg: AppConfig = config,
 ): { load: number; difficultyPct: number } {
-  if (session.attempts.length === 0) return { load: 0, difficultyPct: 0 };
-  let totalLoad = 0;
-  let weightedDifficulty = 0;
-  for (const a of session.attempts) {
-    const e = attemptEffort(a, session.location, baseline, cfg);
-    totalLoad += e.load;
-    weightedDifficulty += e.load * e.difficulty;
-  }
-  const difficulty = totalLoad > 0 ? weightedDifficulty / totalLoad : 0;
-  return {
-    load: round1(totalLoad),
-    difficultyPct: Math.round(difficulty * 100),
-  };
+  const { load, difficultyPct } = computeSessionMetrics(session, baseline, cfg);
+  return { load, difficultyPct };
 }
 
 export interface OutcomeMix {
@@ -398,6 +1024,7 @@ export interface GradeSpreadItem {
   grade: string;
   sent: number;
   tries: number;
+  zone?: IntensityZone;
 }
 
 export interface ActivityGradeSpread {
@@ -405,10 +1032,16 @@ export interface ActivityGradeSpread {
   grades: GradeSpreadItem[];
 }
 
-/** Per-activity `sent/tries` breakdown per grade, ordered by config activity order & natural grade. */
+/**
+ * Per-activity `sent/tries` breakdown per grade, ordered by config activity order and natural
+ * grade order (reusing inferred color grade order & zones when `baseline` and `location` are
+ * provided).
+ */
 export function computeGradeSpread(
   attempts: readonly Attempt[],
   cfg: AppConfig = config,
+  baseline?: GradeBaseline,
+  location?: string,
 ): ActivityGradeSpread[] {
   const byActivity = new Map<string, Map<string, { sent: number; tries: number }>>();
   for (const a of attempts) {
@@ -436,9 +1069,30 @@ export function computeGradeSpread(
   });
 
   return activities.map((activity) => {
+    const scale =
+      baseline && location !== undefined
+        ? baseline.scales.get(scaleKey(activity, location))
+        : undefined;
+
+    const sortGrades = (ga: string, gb: string): number => {
+      if (scale && scale.family === null) {
+        const ra = scale.ranks.get(ga);
+        const rb = scale.ranks.get(gb);
+        if (ra !== undefined && rb !== undefined && ra !== rb) return ra - rb;
+      }
+      return compareGrades(ga, gb);
+    };
+
     const grades = [...byActivity.get(activity)!.entries()]
-      .sort(([ga], [gb]) => compareGrades(ga, gb))
-      .map(([grade, stats]) => ({ grade, ...stats }));
+      .sort(([ga], [gb]) => sortGrades(ga, gb))
+      .map(([grade, stats]) => {
+        const item: GradeSpreadItem = { grade, ...stats };
+        if (scale) {
+          const delta = scaleGradeDelta(grade, scale);
+          if (delta !== null) item.zone = intensityZone(delta);
+        }
+        return item;
+      });
     return { activity, grades };
   });
 }
@@ -468,8 +1122,20 @@ export interface SessionStats {
   tries: number;
   /** Grade-weighted total training output relative to current recent max. */
   load: number;
-  /** Load-weighted grade difficulty as % of current recent max (`100` = at max). */
+  /** Uncoupled boulder-equivalent Volume (`∑ w(activity) * o(outcome)`). */
+  volume: number;
+  /** Load-weighted mean grade difficulty as % of current recent max (`100` = at max). */
   difficultyPct: number;
+  /** Mean effective difficulty (% max) of the top 25% hardest attempts. */
+  peakDifficultyPct: number;
+  /** Boulder-equivalent volume split across the 4 intensity zones. */
+  zones: ZoneVolume;
+  /** Percentage of attempts sent (`onsight`/`flash`/`send`), 0..100. */
+  sendPct: number;
+  /** True when projecting (`sendPct < 20` and `peakDifficultyPct >= 100`). */
+  isProjecting: boolean;
+  /** Dominant session intensity mode (`easy` / `capacity` / `strength` / `project`). */
+  mode: IntensityZone;
   durationMinutes: number | null;
   mix: OutcomeMix;
   gradeSpread: ActivityGradeSpread[];
@@ -483,14 +1149,28 @@ export function computeSessionStats(
   cfg: AppConfig = config,
 ): SessionStats {
   const base = baseline ?? buildGradeBaseline([session], new Date(), cfg);
-  const { load, difficultyPct } = computeSessionLoad(session, base, cfg);
+  const { load, volume, difficultyPct, peakDifficultyPct, zones } = computeSessionMetrics(
+    session,
+    base,
+    cfg,
+  );
+  const mix = computeOutcomeMix(session.attempts);
+  const sendPct = mix.total > 0 ? Math.round(((mix.flash + mix.send) / mix.total) * 100) : 0;
+  const isProjecting = mix.total > 0 && sendPct < 20 && peakDifficultyPct >= 100;
+  const mode = sessionMode(difficultyPct, peakDifficultyPct, sendPct);
   return {
     tries: session.attempts.length,
     load,
+    volume,
     difficultyPct,
+    peakDifficultyPct,
+    zones,
+    sendPct,
+    isProjecting,
+    mode,
     durationMinutes: sessionDurationMinutes(session),
-    mix: computeOutcomeMix(session.attempts),
-    gradeSpread: computeGradeSpread(session.attempts, cfg),
+    mix,
+    gradeSpread: computeGradeSpread(session.attempts, cfg, base, session.location),
     tags: topTags(session.attempts),
     activities: sessionActivities(session, cfg),
   };
@@ -507,7 +1187,13 @@ export interface TimelinePoint {
   dateLabel: string;
   location: string;
   load: number;
+  volume: number;
   difficultyPct: number;
+  peakDifficultyPct: number;
+  zones: ZoneVolume;
+  sendPct: number;
+  isProjecting: boolean;
+  mode: IntensityZone;
   tries: number;
   after?: Rating;
 }
@@ -523,16 +1209,19 @@ export interface PeriodTimeline {
   endMs: number;
   points: TimelinePoint[];
   maxLoad: number;
+  maxVolume: number;
   maxDifficultyPct: number;
   recentMedianLoad: number | null;
+  recentMedianVolume: number | null;
+  windowZones: ZoneVolume;
   ticks: TimelineTick[];
   tags: TagCount[];
 }
 
 /**
- * Computes aligned Difficulty (`% max`) and Load timeline points over real calendar time for
- * the selected window (`4w`, `8w`, or `all`), anchored to the current recent max across all
- * sessions so progression and deloads are visible together.
+ * Computes aligned Intensity (`% max`, mean + peak) and Zone-Stacked Volume (plus Load)
+ * timeline points over real calendar time for the selected window (`4w`, `8w`, or `all`),
+ * anchored to the calibrated current max across all sessions.
  */
 export function computePeriodTimeline(
   sessions: readonly Session[],
@@ -566,14 +1255,23 @@ export function computePeriodTimeline(
     range === 'all' ? nonEmpty : nonEmpty.filter((s) => Date.parse(s.startedAt) >= startMs);
 
   const windowAttempts: Attempt[] = [];
+  const windowZones = emptyZoneVolume();
   let maxLoad = baseline.recentMedianLoad ?? 0;
+  let maxVolume = baseline.recentMedianVolume ?? 0;
   let peakDifficulty = 100;
+
   const points: TimelinePoint[] = inWindow.map((s) => {
     const stats = computeSessionStats(s, baseline, cfg);
     const ts = Date.parse(s.startedAt);
     windowAttempts.push(...s.attempts);
+    windowZones.easy += stats.zones.easy;
+    windowZones.capacity += stats.zones.capacity;
+    windowZones.strength += stats.zones.strength;
+    windowZones.project += stats.zones.project;
     if (stats.load > maxLoad) maxLoad = stats.load;
+    if (stats.volume > maxVolume) maxVolume = stats.volume;
     if (stats.difficultyPct > peakDifficulty) peakDifficulty = stats.difficultyPct;
+    if (stats.peakDifficultyPct > peakDifficulty) peakDifficulty = stats.peakDifficultyPct;
     return {
       sessionId: s.id,
       timestamp: ts,
@@ -581,7 +1279,13 @@ export function computePeriodTimeline(
       dateLabel: formatDay(s.startedAt),
       location: s.location,
       load: stats.load,
+      volume: stats.volume,
       difficultyPct: stats.difficultyPct,
+      peakDifficultyPct: stats.peakDifficultyPct,
+      zones: stats.zones,
+      sendPct: stats.sendPct,
+      isProjecting: stats.isProjecting,
+      mode: stats.mode,
       tries: stats.tries,
       after: s.after,
     };
@@ -605,8 +1309,16 @@ export function computePeriodTimeline(
     endMs,
     points,
     maxLoad,
+    maxVolume,
     maxDifficultyPct,
     recentMedianLoad: baseline.recentMedianLoad,
+    recentMedianVolume: baseline.recentMedianVolume,
+    windowZones: {
+      easy: round1(windowZones.easy),
+      capacity: round1(windowZones.capacity),
+      strength: round1(windowZones.strength),
+      project: round1(windowZones.project),
+    },
     ticks,
     tags: topTags(windowAttempts, 6),
   };

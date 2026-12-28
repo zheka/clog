@@ -9,14 +9,16 @@ import {
   computeSessionStats,
   formatDuration,
   gradeFactor,
+  intensityZone,
   parseGradeValue,
+  scaleKey,
   sessionDurationMinutes,
   topTags,
 } from './stats';
 import { makeAttempt, makeSession } from './test-helpers';
 
-describe('parseGradeValue & gradeFactor', () => {
-  it('parses V-scale, French, UIAA/numeric, and YDS grades onto consistent steps', () => {
+describe('parseGradeValue, gradeFactor & intensityZone', () => {
+  it('parses V-scale, French, UIAA/numeric, YDS, split grades, and numbered-color prefixes', () => {
     expect(parseGradeValue('v5')).toEqual({ family: 'v', value: 5 });
     expect(parseGradeValue('V4+')).toEqual({ family: 'v', value: 4.3 });
     expect(parseGradeValue('6a')).toEqual({ family: 'french', value: 18 });
@@ -31,23 +33,43 @@ describe('parseGradeValue & gradeFactor', () => {
     expect(parseGradeValue('6+/7-')).toEqual({ family: 'numeric', value: 6.5 });
     expect(parseGradeValue('v4/v5')).toEqual({ family: 'v', value: 4.5 });
     expect(parseGradeValue('5.11a')).toEqual({ family: 'yds', value: 11 });
+
+    // Numbered-color prefixes parse leading number as numeric
+    expect(parseGradeValue('7 - grey')).toEqual({ family: 'numeric', value: 7 });
+    expect(parseGradeValue('6: brown')).toEqual({ family: 'numeric', value: 6 });
+    expect(parseGradeValue('5 (blue)')).toEqual({ family: 'numeric', value: 5 });
+    expect(parseGradeValue('7-grey')).toEqual({ family: 'numeric', value: 7 });
+    expect(parseGradeValue('7 - grey/black')).toEqual({ family: 'numeric', value: 7 });
+    expect(parseGradeValue('6+ - red')).toEqual({ family: 'numeric', value: 6 + 1 / 3 });
+
+    // Opaque color / comp grades return null
     expect(parseGradeValue('blue')).toBeNull();
+    expect(parseGradeValue('yellow')).toBeNull();
+    expect(parseGradeValue('comp')).toBeNull();
   });
 
-  it('decays exponentially below max and caps projecting above max at 1.5x', () => {
+  it('decays exponentially below max, caps projecting at 1.5x, and maps zones cleanly', () => {
     expect(gradeFactor(0)).toBe(1);
     expect(gradeFactor(-1)).toBe(0.5);
     expect(gradeFactor(-2)).toBe(0.25);
     expect(gradeFactor(-3)).toBe(0.125);
     expect(gradeFactor(1)).toBe(1.5);
     expect(gradeFactor(3)).toBe(1.5);
+
+    expect(intensityZone(-2)).toBe('easy');
+    expect(intensityZone(-1.75)).toBe('easy');
+    expect(intensityZone(-1)).toBe('capacity');
+    expect(intensityZone(-0.5)).toBe('capacity');
+    expect(intensityZone(0)).toBe('strength');
+    expect(intensityZone(0.25)).toBe('strength');
+    expect(intensityZone(0.5)).toBe('project');
   });
 });
 
-describe('Load & Difficulty model', () => {
+describe('Load, Volume, Difficulty & calibration model', () => {
   const now = new Date('2026-12-27T12:00:00Z');
 
-  it('distinguishes deload, old sessions after improvement, capacity, and projecting', () => {
+  it('distinguishes deload, old sessions after improvement, capacity, and strength on a benchmark gym', () => {
     const oldSession = makeSession({
       id: 'old',
       startedAt: '2026-09-15T10:00:00Z',
@@ -87,31 +109,72 @@ describe('Load & Difficulty model', () => {
       [oldSession, deloadSession, capacitySession, strengthSession],
       now,
     );
+    const scale = baseline.scales.get(scaleKey('boulder', 'BW Ost'))!;
+    // 3 recent sessions, 4 fails, >= 1 send -> benchmark anchored directly at maxSent = 7
+    expect(scale.isBenchmark).toBe(true);
+    expect(scale.maxValue).toBe(7);
+    expect(scale.standardSystem).toBeNull();
+
     const oldStats = computeSessionStats(oldSession, baseline);
     const deloadStats = computeSessionStats(deloadSession, baseline);
     const capacityStats = computeSessionStats(capacitySession, baseline);
     const strengthStats = computeSessionStats(strengthSession, baseline);
 
-    // Current recent max is 7 -> old 5s look like deload
+    // Current recent max is 7 -> old 5s and deload look easy
     expect(deloadStats.load).toBe(1.8);
+    expect(deloadStats.volume).toBe(10);
     expect(deloadStats.difficultyPct).toBe(20);
+    expect(deloadStats.peakDifficultyPct).toBe(25);
+    expect(deloadStats.zones).toEqual({ easy: 10, capacity: 0, strength: 0, project: 0 });
+    expect(deloadStats.mode).toBe('easy');
+
     expect(oldStats.load).toBe(2.5);
+    expect(oldStats.volume).toBe(10);
     expect(oldStats.difficultyPct).toBe(25);
-    // Capacity & Strength both have high Load, separated cleanly by Difficulty
+
+    // Capacity: tall uncoupled volume (18) in capacity zone, moderate difficulty (47%)
     expect(capacityStats.load).toBe(8);
+    expect(capacityStats.volume).toBe(18);
     expect(capacityStats.difficultyPct).toBe(47);
+    expect(capacityStats.peakDifficultyPct).toBe(50);
+    expect(capacityStats.zones).toEqual({ easy: 4, capacity: 14, strength: 0, project: 0 });
+    expect(capacityStats.mode).toBe('capacity');
+
+    // Strength: lower volume (10.2) than capacity, high difficulty (90%) and peak (100%)
     expect(strengthStats.load).toBe(7.2);
+    expect(strengthStats.volume).toBe(10.2); // 4 + 4*0.8 + 3
     expect(strengthStats.difficultyPct).toBe(90);
-    // Recent 8w median load computed from the 3 recent sessions (1.8, 7.2, 8.0) -> 7.2
+    expect(strengthStats.peakDifficultyPct).toBe(100);
+    expect(strengthStats.zones).toEqual({ easy: 4, capacity: 0, strength: 6.2, project: 0 });
+    expect(strengthStats.mode).toBe('strength');
+    expect(strengthStats.isProjecting).toBe(false);
+
+    // Recent 8w medians computed from the 3 recent sessions
     expect(baseline.recentMedianLoad).toBe(7.2);
+    expect(baseline.recentMedianVolume).toBe(10.2);
   });
 
-  it('handles working differently when tagged (crux work) vs untagged (checking holds)', () => {
-    const s = makeSession({
+  it('handles working differently when tagged (crux work) vs untagged (rehearsal)', () => {
+    // Benchmark gym so M = 7 exactly
+    const s1 = makeSession({
+      id: 's1',
+      startedAt: '2026-12-20T10:00:00Z',
       location: 'BW Ost',
-      attempts: [makeAttempt({ grade: '7', outcome: 'send' })],
+      attempts: [
+        makeAttempt({ grade: '7', outcome: 'fail' }),
+        makeAttempt({ grade: '7', outcome: 'fail' }),
+      ],
     });
-    const baseline = buildGradeBaseline([s], now);
+    const s2 = makeSession({
+      id: 's2',
+      startedAt: '2026-12-25T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        makeAttempt({ grade: '7', outcome: 'fail' }),
+        makeAttempt({ grade: '7', outcome: 'send' }),
+      ],
+    });
+    const baseline = buildGradeBaseline([s1, s2], now);
 
     const untagged = attemptEffort(
       makeAttempt({ grade: '7', outcome: 'working' }),
@@ -124,93 +187,488 @@ describe('Load & Difficulty model', () => {
       baseline,
     );
 
-    expect(untagged).toEqual({ load: 0.25, difficulty: 0.25 });
-    expect(tagged).toEqual({ load: 0.5, difficulty: 1 });
+    expect(untagged).toEqual({
+      load: 0.25,
+      volume: 0.25,
+      difficulty: 0.25,
+      delta: 0,
+      zone: 'strength',
+    });
+    expect(tagged).toEqual({
+      load: 0.5,
+      volume: 0.5,
+      difficulty: 1,
+      delta: 0,
+      zone: 'strength',
+    });
   });
 
-  it('weights routes higher than boulders for Load while keeping Difficulty scale-independent', () => {
-    const s = makeSession({
+  it('weights routes 3x boulders for Load and Volume while keeping Difficulty scale-independent', () => {
+    const s1 = makeSession({
+      id: 'c1',
+      startedAt: '2026-12-15T10:00:00Z',
+      location: 'Crag Hall',
+      attempts: [
+        makeAttempt({ activity: 'route', grade: '7-', outcome: 'fail' }),
+        makeAttempt({ activity: 'route', grade: '7-', outcome: 'fail' }),
+        makeAttempt({ activity: 'boulder', grade: '6', outcome: 'fail' }),
+        makeAttempt({ activity: 'boulder', grade: '6', outcome: 'fail' }),
+      ],
+    });
+    const s2 = makeSession({
+      id: 'c2',
+      startedAt: '2026-12-20T10:00:00Z',
+      location: 'Crag Hall',
+      attempts: [
+        makeAttempt({ activity: 'route', grade: '7-', outcome: 'fail' }),
+        makeAttempt({ activity: 'route', grade: '7-', outcome: 'onsight' }),
+        makeAttempt({ activity: 'boulder', grade: '6', outcome: 'fail' }),
+        makeAttempt({ activity: 'boulder', grade: '6', outcome: 'send' }),
+      ],
+    });
+    const probe = makeSession({
+      id: 'c3',
+      startedAt: '2026-12-26T10:00:00Z',
       location: 'Crag Hall',
       attempts: [
         makeAttempt({ activity: 'route', grade: '7-', outcome: 'onsight' }),
         makeAttempt({ activity: 'boulder', grade: '6', outcome: 'send' }),
       ],
     });
-    const baseline = buildGradeBaseline([s], now);
-    const stats = computeSessionStats(s, baseline);
+    const baseline = buildGradeBaseline([s1, s2, probe], now);
+    const stats = computeSessionStats(probe, baseline);
     expect(stats.load).toBe(4); // 3 (route at max) + 1 (boulder at max)
+    expect(stats.volume).toBe(4); // 3 + 1 boulder-equiv tries
     expect(stats.difficultyPct).toBe(100);
+    expect(stats.peakDifficultyPct).toBe(100);
   });
 
-  it('falls back cleanly to rank order for non-numeric gym grades', () => {
-    const s = makeSession({
+  it('calibrates a Seoul-style easy travel gym downward instead of inflating it to 100% max', () => {
+    // Home benchmark gym: Munich BW Ost where grade 7 is limit (~15% send rate)
+    const bw1 = makeSession({
+      id: 'bw1',
+      startedAt: '2026-12-01T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        ...Array.from({ length: 4 }, () => makeAttempt({ grade: '5', outcome: 'flash' })),
+        ...Array.from({ length: 4 }, () => makeAttempt({ grade: '6', outcome: 'send' })),
+        ...Array.from({ length: 2 }, () => makeAttempt({ grade: '6', outcome: 'fail' })),
+        ...Array.from({ length: 5 }, () => makeAttempt({ grade: '7', outcome: 'fail' })),
+        makeAttempt({ grade: '7', outcome: 'send' }),
+      ],
+    });
+    const bw2 = makeSession({
+      id: 'bw2',
+      startedAt: '2026-12-10T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        ...Array.from({ length: 4 }, () => makeAttempt({ grade: '5', outcome: 'flash' })),
+        ...Array.from({ length: 3 }, () => makeAttempt({ grade: '6', outcome: 'flash' })),
+        ...Array.from({ length: 3 }, () => makeAttempt({ grade: '6', outcome: 'send' })),
+        ...Array.from({ length: 5 }, () => makeAttempt({ grade: '7', outcome: 'fail' })),
+        makeAttempt({ grade: '7', outcome: 'send' }),
+      ],
+    });
+
+    // 1-visit Seoul travel gym: same plain integer "7", but high send/flash rate (~80% send)
+    const seoul = makeSession({
+      id: 'seoul',
+      startedAt: '2026-12-15T10:00:00Z',
+      location: 'Seoul The Climb',
+      attempts: [
+        ...Array.from({ length: 8 }, () => makeAttempt({ grade: '5', outcome: 'flash' })),
+        ...Array.from({ length: 10 }, () => makeAttempt({ grade: '6', outcome: 'flash' })),
+        ...Array.from({ length: 4 }, () => makeAttempt({ grade: '6', outcome: 'send' })),
+        ...Array.from({ length: 8 }, () => makeAttempt({ grade: '7', outcome: 'flash' })),
+        ...Array.from({ length: 4 }, () => makeAttempt({ grade: '7', outcome: 'send' })),
+        ...Array.from({ length: 3 }, () => makeAttempt({ grade: '7', outcome: 'fail' })),
+      ],
+    });
+
+    const baseline = buildGradeBaseline([bw1, bw2, seoul], now);
+    const bwScale = baseline.scales.get(scaleKey('boulder', 'BW Ost'))!;
+    const seoulScale = baseline.scales.get(scaleKey('boulder', 'Seoul The Climb'))!;
+
+    expect(bwScale.isBenchmark).toBe(true);
+    expect(bwScale.maxValue).toBe(7);
+    expect(seoulScale.isBenchmark).toBe(false);
+    // Seoul's calibrated max M_L shifts significantly above 7 because 7 was cruised/flashed
+    expect(seoulScale.maxValue).toBeGreaterThan(7.8);
+
+    const seoulStats = computeSessionStats(seoul, baseline);
+    // High uncoupled volume (~36.4 tries), low-mid difficulty (capacity/easy, NOT 100% max!)
+    expect(seoulStats.volume).toBe(36.4); // 34 sends + 3*0.8 fails
+    expect(seoulStats.difficultyPct).toBeLessThan(50);
+    expect(seoulStats.peakDifficultyPct).toBeLessThan(55);
+    expect(seoulStats.mode).not.toBe('strength');
+    expect(seoulStats.mode).not.toBe('project');
+  });
+
+  it('keeps a hard 1st-visit gym anchored near limit and flags projecting sessions', () => {
+    const bw1 = makeSession({
+      id: 'bw1',
+      startedAt: '2026-12-01T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        ...Array.from({ length: 4 }, () => makeAttempt({ grade: '6', outcome: 'send' })),
+        ...Array.from({ length: 4 }, () => makeAttempt({ grade: '7', outcome: 'fail' })),
+        makeAttempt({ grade: '7', outcome: 'send' }),
+      ],
+    });
+    const bw2 = makeSession({
+      id: 'bw2',
+      startedAt: '2026-12-10T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        ...Array.from({ length: 4 }, () => makeAttempt({ grade: '6', outcome: 'send' })),
+        ...Array.from({ length: 4 }, () => makeAttempt({ grade: '7', outcome: 'fail' })),
+        makeAttempt({ grade: '7', outcome: 'send' }),
+      ],
+    });
+
+    // Hard 1st-visit gym: sends 1 on grade 6, fails 8 on grade 7
+    const hardFirstVisit = makeSession({
+      id: 'hard-gym',
+      startedAt: '2026-12-20T10:00:00Z',
+      location: 'Hard Gym',
+      attempts: [
+        makeAttempt({ grade: '6', outcome: 'send' }),
+        makeAttempt({ grade: '6', outcome: 'fail' }),
+        ...Array.from({ length: 8 }, () => makeAttempt({ grade: '7', outcome: 'fail' })),
+      ],
+    });
+
+    const baseline = buildGradeBaseline([bw1, bw2, hardFirstVisit], now);
+    const hardScale = baseline.scales.get(scaleKey('boulder', 'Hard Gym'))!;
+    expect(hardScale.isBenchmark).toBe(false);
+    // Fails keep M_L anchored close to maxSent = 6 (so grade 7 is projecting above max)
+    expect(hardScale.maxValue).toBeGreaterThanOrEqual(6);
+    expect(hardScale.maxValue).toBeLessThan(6.8);
+
+    const stats = computeSessionStats(hardFirstVisit, baseline);
+    expect(stats.difficultyPct).toBeGreaterThan(100);
+    expect(stats.peakDifficultyPct).toBeGreaterThanOrEqual(115);
+    expect(stats.sendPct).toBe(10); // 1 / 10
+    expect(stats.isProjecting).toBe(true);
+    expect(stats.mode).toBe('project');
+  });
+
+  it('infers pure color grade order without numeric prefixes (even with fluke warmup fails) and reuses it in computeGradeSpread', () => {
+    // Alphabetical order would be: black < brown < grey < yellow (completely wrong!).
+    // True difficulty order: yellow (easy) < brown < grey < black (hardest).
+    const c1 = makeSession({
+      id: 'c1',
+      startedAt: '2026-12-05T10:00:00Z',
       location: 'Color Gym',
       attempts: [
-        makeAttempt({ grade: 'blue', outcome: 'send' }),
-        makeAttempt({ grade: 'green', outcome: 'send' }),
+        // Fluke warmup fail on yellow, followed by easy flashes
+        makeAttempt({ grade: 'yellow', outcome: 'fail' }),
+        makeAttempt({ grade: 'yellow', outcome: 'flash' }),
+        makeAttempt({ grade: 'yellow', outcome: 'flash' }),
+        makeAttempt({ grade: 'yellow', outcome: 'flash' }),
+        makeAttempt({ grade: 'brown', outcome: 'flash' }),
+        makeAttempt({ grade: 'brown', outcome: 'send' }),
+        makeAttempt({ grade: 'grey', outcome: 'send' }),
+        makeAttempt({ grade: 'grey', outcome: 'fail' }),
+        makeAttempt({ grade: 'black', outcome: 'fail' }),
+        makeAttempt({ grade: 'black', outcome: 'fail' }),
+      ],
+    });
+    const c2 = makeSession({
+      id: 'c2',
+      startedAt: '2026-12-18T10:00:00Z',
+      location: 'Color Gym',
+      attempts: [
+        // Skips yellow warmup in session 2
+        makeAttempt({ grade: 'brown', outcome: 'flash' }),
+        makeAttempt({ grade: 'brown', outcome: 'send' }),
+        makeAttempt({ grade: 'grey', outcome: 'send' }),
+        makeAttempt({ grade: 'grey', outcome: 'fail' }),
+        makeAttempt({ grade: 'black', outcome: 'fail' }),
+      ],
+    });
+
+    const baseline = buildGradeBaseline([c1, c2], now);
+    const scale = baseline.scales.get(scaleKey('boulder', 'Color Gym'))!;
+    expect(scale.family).toBeNull();
+    expect(scale.standardSystem).toBeNull();
+    expect(scale.orderedGrades).toEqual(['yellow', 'brown', 'grey', 'black']);
+    expect(scale.isBenchmark).toBe(true);
+    expect(scale.maxRank).toBe(2); // grey (rank 2) is maxSent
+
+    // computeGradeSpread with baseline + location reuses inferred color order & assigns zones
+    const spread = computeGradeSpread(c1.attempts, undefined, baseline, 'Color Gym');
+    expect(spread).toHaveLength(1);
+    expect(spread[0].grades.map((g) => g.grade)).toEqual(['yellow', 'brown', 'grey', 'black']);
+    expect(spread[0].grades.map((g) => g.zone)).toEqual([
+      'easy', // yellow: Δ = 0 - 2 = -2
+      'capacity', // brown: Δ = 1 - 2 = -1
+      'strength', // grey: Δ = 2 - 2 = 0
+      'project', // black: Δ = 3 - 2 = +1
+    ]);
+
+    // Single-visit pure color gym also recovers true non-alphabetical order
+    const oneVisit = makeSession({
+      id: 'c-one',
+      startedAt: '2026-12-22T10:00:00Z',
+      location: 'One-Visit Color',
+      attempts: [
+        makeAttempt({ grade: 'yellow', outcome: 'flash' }),
+        makeAttempt({ grade: 'red', outcome: 'send' }),
+        makeAttempt({ grade: 'blue', outcome: 'fail' }),
+      ],
+    });
+    const oneBaseline = buildGradeBaseline([oneVisit], now);
+    const oneScale = oneBaseline.scales.get(scaleKey('boulder', 'One-Visit Color'))!;
+    expect(oneScale.orderedGrades).toEqual(['yellow', 'red', 'blue']);
+  });
+
+  it('treats numbered-color prefixes as gym-local numeric scales (not UIAA)', () => {
+    const s = makeSession({
+      id: 'nc1',
+      startedAt: '2026-12-20T10:00:00Z',
+      location: 'Numbered Color Gym',
+      attempts: [
+        makeAttempt({ grade: '5 (blue)', outcome: 'flash' }),
+        makeAttempt({ grade: '6: brown', outcome: 'send' }),
+        makeAttempt({ grade: '7 - grey', outcome: 'fail' }),
       ],
     });
     const baseline = buildGradeBaseline([s], now);
-    const stats = computeSessionStats(s, baseline);
-    expect(stats.load).toBe(1.5); // 1.0 (green) + 0.5 (blue)
-    expect(stats.difficultyPct).toBe(83);
+    const scale = baseline.scales.get(scaleKey('boulder', 'Numbered Color Gym'))!;
+    expect(scale.family).toBe('numeric');
+    expect(scale.standardSystem).toBeNull(); // `-` in `7 - grey` is a separator, not UIAA
+    expect(scale.gradeLabels.get(7)).toBe('7 - grey');
+    expect(scale.gradeLabels.get(6)).toBe('6: brown');
+    expect(scale.gradeLabels.get(5)).toBe('5 (blue)');
   });
 
-  it('keeps UIAA split grades and outlier labels from distorting the dominant numeric scale', () => {
-    const tkHard = makeSession({
-      id: 'tk-hard',
-      startedAt: '2026-12-22T10:00:00Z',
+  it('shares standard-system priors across route gyms and tracks route progression', () => {
+    // Case 1: Benchmark UIAA route gym anchors a new all-onsight UIAA route gym
+    const tk1 = makeSession({
+      id: 'tk1',
+      startedAt: '2026-12-01T10:00:00Z',
       location: 'TK',
       attempts: [
-        makeAttempt({ activity: 'route', grade: '7/7+', outcome: 'onsight' }),
+        makeAttempt({ activity: 'route', grade: '7-', outcome: 'onsight' }),
         makeAttempt({ activity: 'route', grade: '7+', outcome: 'send' }),
+        makeAttempt({ activity: 'route', grade: '8-', outcome: 'fail' }),
+        makeAttempt({ activity: 'route', grade: '8-', outcome: 'fail' }),
       ],
     });
-    const tkEasy = makeSession({
-      id: 'tk-easy',
-      startedAt: '2026-12-09T10:00:00Z',
+    const tk2 = makeSession({
+      id: 'tk2',
+      startedAt: '2026-12-12T10:00:00Z',
       location: 'TK',
+      attempts: [
+        makeAttempt({ activity: 'route', grade: '7', outcome: 'onsight' }),
+        makeAttempt({ activity: 'route', grade: '8-', outcome: 'fail' }),
+        makeAttempt({ activity: 'route', grade: '8-', outcome: 'send' }),
+      ],
+    });
+    const easyRouteGym = makeSession({
+      id: 'rg-easy',
+      startedAt: '2026-12-20T10:00:00Z',
+      location: 'New UIAA Gym',
+      attempts: [
+        makeAttempt({ activity: 'route', grade: '6-', outcome: 'onsight' }),
+        makeAttempt({ activity: 'route', grade: '6', outcome: 'onsight' }),
+        makeAttempt({ activity: 'route', grade: '6+', outcome: 'onsight' }),
+      ],
+    });
+
+    const baseline = buildGradeBaseline([tk1, tk2, easyRouteGym], now);
+    const tkScale = baseline.scales.get(scaleKey('route', 'TK'))!;
+    const newScale = baseline.scales.get(scaleKey('route', 'New UIAA Gym'))!;
+
+    expect(tkScale.standardSystem).toBe('uiaa');
+    expect(tkScale.isBenchmark).toBe(true);
+    expect(tkScale.maxValue).toBeCloseTo(8 - 1 / 3, 5);
+    expect(newScale.standardSystem).toBe('uiaa');
+    expect(newScale.isBenchmark).toBe(false);
+    // Shared UIAA prior keeps New UIAA Gym anchored near 8- despite only onsighting up to 6+
+    expect(newScale.maxValue).toBeGreaterThan(7.4);
+
+    const easyStats = computeSessionStats(easyRouteGym, baseline);
+    expect(easyStats.difficultyPct).toBeLessThan(45);
+    expect(easyStats.volume).toBe(9); // 3 routes × 3
+
+    // Case 2: Pooled non-benchmark UIAA route gyms (0 fails anywhere yet) share a common anchor
+    const rgA = makeSession({
+      id: 'rga',
+      startedAt: '2026-12-09T10:00:00Z',
+      location: 'Hall A',
       attempts: [
         makeAttempt({ activity: 'route', grade: '6-', outcome: 'onsight' }),
         makeAttempt({ activity: 'route', grade: '6', outcome: 'onsight' }),
       ],
     });
-    const tkBaseline = buildGradeBaseline([tkEasy, tkHard], now);
-    const easyStats = computeSessionStats(tkEasy, tkBaseline);
-    // 6- (-5/3 from 7+) -> 0.315, 6 (-4/3 from 7+) -> 0.397; route weight 3x -> ~2.1 load, ~36% max
-    expect(easyStats.difficultyPct).toBeGreaterThanOrEqual(34);
-    expect(easyStats.difficultyPct).toBeLessThanOrEqual(38);
+    const rgB = makeSession({
+      id: 'rgb',
+      startedAt: '2026-12-22T10:00:00Z',
+      location: 'Hall B',
+      attempts: [
+        makeAttempt({ activity: 'route', grade: '7/7+', outcome: 'onsight' }),
+        makeAttempt({ activity: 'route', grade: '7+', outcome: 'send' }),
+      ],
+    });
+    const pooledBase = buildGradeBaseline([rgA, rgB], now);
+    const statsA = computeSessionStats(rgA, pooledBase);
+    const statsB = computeSessionStats(rgB, pooledBase);
+    // Hall A (6-, 6) is anchored to Hall B's 7+ via shared UIAA system -> much lower % max than Hall B
+    expect(statsA.difficultyPct).toBeLessThan(30);
+    expect(statsB.difficultyPct).toBeGreaterThan(statsA.difficultyPct * 2);
+  });
 
-    const gymWithComp = makeSession({
-      id: 'bw',
-      startedAt: '2026-12-25T10:00:00Z',
+  it('ages old unvisited gyms (> 12w) upward by contemporaneous benchmark progression', () => {
+    // August: climber is at grade 5 on BW Ost and visits Trip Gym once
+    const bwAug = makeSession({
+      id: 'bw-aug',
+      startedAt: '2026-08-10T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        makeAttempt({ grade: '4', outcome: 'flash' }),
+        makeAttempt({ grade: '5', outcome: 'send' }),
+        makeAttempt({ grade: '6', outcome: 'fail' }),
+      ],
+    });
+    const tripAug = makeSession({
+      id: 'trip-aug',
+      startedAt: '2026-08-15T10:00:00Z', // > 12 weeks before Dec 27
+      location: 'Trip Gym',
+      attempts: [
+        makeAttempt({ grade: '4', outcome: 'flash' }),
+        makeAttempt({ grade: '5', outcome: 'send' }),
+        makeAttempt({ grade: '6', outcome: 'fail' }),
+        makeAttempt({ grade: '6', outcome: 'fail' }),
+        makeAttempt({ grade: '6', outcome: 'fail' }),
+      ],
+    });
+
+    // Baseline evaluated right after the trip (Aug 20): Trip Gym grade 5/6 was hard!
+    const augBaseline = buildGradeBaseline([bwAug, tripAug], new Date('2026-08-20T12:00:00Z'));
+    const tripScaleAtTime = augBaseline.scales.get(scaleKey('boulder', 'Trip Gym'))!;
+    const tripStatsAtTime = computeSessionStats(tripAug, augBaseline);
+
+    // December: climber progressed +2 grades on BW Ost (5 -> 7)
+    const bwDec1 = makeSession({
+      id: 'bw-dec1',
+      startedAt: '2026-12-10T10:00:00Z',
       location: 'BW Ost',
       attempts: [
         makeAttempt({ grade: '6', outcome: 'send' }),
+        makeAttempt({ grade: '7', outcome: 'fail' }),
+        makeAttempt({ grade: '7', outcome: 'fail' }),
+      ],
+    });
+    const bwDec2 = makeSession({
+      id: 'bw-dec2',
+      startedAt: '2026-12-20T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        makeAttempt({ grade: '6', outcome: 'send' }),
+        makeAttempt({ grade: '7', outcome: 'fail' }),
+        makeAttempt({ grade: '7', outcome: 'send' }),
+      ],
+    });
+
+    const decBaseline = buildGradeBaseline([bwAug, tripAug, bwDec1, bwDec2], now);
+    const tripScaleAged = decBaseline.scales.get(scaleKey('boulder', 'Trip Gym'))!;
+    const tripStatsAged = computeSessionStats(tripAug, decBaseline);
+
+    // Trip Gym M_L aged upward by ~+2.0 (matching BW Ost's 5 -> 7 progression)
+    expect(tripScaleAged.maxValue - tripScaleAtTime.maxValue).toBeCloseTo(2.0, 1);
+    expect(tripStatsAtTime.difficultyPct).toBeGreaterThan(70);
+    expect(tripStatsAged.difficultyPct).toBeLessThan(30);
+  });
+
+  it('fits personal MAP logistic curves once benchmark data reaches >= 15 non-working & >= 5 fails', () => {
+    const smallSession1 = makeSession({
+      id: 'sm1',
+      startedAt: '2026-12-10T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        makeAttempt({ grade: '6', outcome: 'send' }),
+        makeAttempt({ grade: '7', outcome: 'fail' }),
+        makeAttempt({ grade: '7', outcome: 'fail' }),
+      ],
+    });
+    const smallSession2 = makeSession({
+      id: 'sm2',
+      startedAt: '2026-12-20T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        makeAttempt({ grade: '7', outcome: 'fail' }),
+        makeAttempt({ grade: '7', outcome: 'send' }),
+      ],
+    });
+    const smallBase = buildGradeBaseline([smallSession1, smallSession2], now);
+    // Below threshold (5 non-working < 15) -> default boulder prior
+    expect(smallBase.curves.get('boulder')).toEqual({
+      send: { a: -2.0, b: -1.6 },
+      flash: { a: -3.4, b: -1.8 },
+    });
+
+    // Above threshold: >= 15 non-working attempts & >= 5 fails -> personal MAP fit moves from default
+    const rich1 = makeSession({
+      id: 'r1',
+      startedAt: '2026-12-10T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        ...Array.from({ length: 5 }, () => makeAttempt({ grade: '5', outcome: 'flash' })),
+        ...Array.from({ length: 5 }, () => makeAttempt({ grade: '6', outcome: 'flash' })),
+        ...Array.from({ length: 4 }, () => makeAttempt({ grade: '7', outcome: 'fail' })),
+        makeAttempt({ grade: '7', outcome: 'send' }),
+      ],
+    });
+    const rich2 = makeSession({
+      id: 'r2',
+      startedAt: '2026-12-20T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        ...Array.from({ length: 4 }, () => makeAttempt({ grade: '6', outcome: 'send' })),
+        ...Array.from({ length: 4 }, () => makeAttempt({ grade: '7', outcome: 'fail' })),
+        makeAttempt({ grade: '7', outcome: 'send' }),
+      ],
+    });
+    const richBase = buildGradeBaseline([rich1, rich2], now);
+    const fitted = richBase.curves.get('boulder')!;
+    expect(fitted.send.b).toBeLessThan(0);
+    expect(fitted.flash.b).toBeLessThan(0);
+    expect(fitted.send.a).not.toBe(-2.0);
+  });
+
+  it('keeps outlier labels like comp from distorting a dominant numeric scale', () => {
+    const s1 = makeSession({
+      id: 'bw1',
+      startedAt: '2026-12-15T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        makeAttempt({ grade: '6', outcome: 'send' }),
+        makeAttempt({ grade: '7', outcome: 'fail' }),
+        makeAttempt({ grade: '7', outcome: 'fail' }),
+      ],
+    });
+    const s2 = makeSession({
+      id: 'bw2',
+      startedAt: '2026-12-25T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        makeAttempt({ grade: '7', outcome: 'fail' }),
         makeAttempt({ grade: '7', outcome: 'send' }),
         makeAttempt({ grade: 'comp', outcome: 'send' }),
       ],
     });
-    const gymBaseline = buildGradeBaseline([gymWithComp], now);
-    // Numeric family (max 7) is preserved: 7 -> 1.0, 6 -> 0.5, outlier 'comp' -> neutral 1.0
+    const gymBaseline = buildGradeBaseline([s1, s2], now);
     expect(
       attemptEffort(makeAttempt({ grade: '7', outcome: 'send' }), 'BW Ost', gymBaseline),
-    ).toEqual({
-      load: 1,
-      difficulty: 1,
-    });
+    ).toMatchObject({ load: 1, volume: 1, difficulty: 1, zone: 'strength' });
     expect(
       attemptEffort(makeAttempt({ grade: '6', outcome: 'send' }), 'BW Ost', gymBaseline),
-    ).toEqual({
-      load: 0.5,
-      difficulty: 0.5,
-    });
+    ).toMatchObject({ load: 0.5, volume: 1, difficulty: 0.5, zone: 'capacity' });
     expect(
       attemptEffort(makeAttempt({ grade: 'comp', outcome: 'send' }), 'BW Ost', gymBaseline),
-    ).toEqual({
-      load: 1,
-      difficulty: 1,
-    });
+    ).toMatchObject({ load: 1, volume: 1, difficulty: 1 });
   });
 });
 
@@ -265,6 +723,12 @@ describe('duration, outcome mix, grade spread, tags', () => {
       '5.10+',
       '5.11a',
     ]);
+    expect(['7 - grey', '5 (blue)', '10 - black', '6: brown'].sort(compareGrades)).toEqual([
+      '5 (blue)',
+      '6: brown',
+      '7 - grey',
+      '10 - black',
+    ]);
 
     const attempts = [
       makeAttempt({ activity: 'boulder', grade: '5', outcome: 'flash' }),
@@ -307,13 +771,18 @@ describe('computePeriodTimeline', () => {
     attempts: [
       makeAttempt({ grade: '6', outcome: 'flash' }),
       makeAttempt({ grade: '6', outcome: 'send', tags: ['crimp'] }),
+      makeAttempt({ grade: '7', outcome: 'fail' }),
+      makeAttempt({ grade: '7', outcome: 'fail' }),
     ],
   });
   const sRecent = makeSession({
     id: 'recent',
     startedAt: '2026-12-26T10:00:00Z',
     location: 'BW Ost',
-    attempts: [makeAttempt({ grade: '7', outcome: 'send', tags: ['crimp', 'pumped'] })],
+    attempts: [
+      makeAttempt({ grade: '7', outcome: 'fail' }),
+      makeAttempt({ grade: '7', outcome: 'send', tags: ['crimp', 'pumped'] }),
+    ],
   });
   const sEmpty = makeSession({
     id: 'empty',
@@ -322,11 +791,15 @@ describe('computePeriodTimeline', () => {
     attempts: [],
   });
 
-  it('filters by 4w/all, skips empty sessions, and anchors all points to current recent max', () => {
+  it('filters by 4w/all, skips empty sessions, and returns uncoupled volume, peak, and windowZones', () => {
     const t4 = computePeriodTimeline([sOld, sMid, sRecent, sEmpty], '4w', now);
     expect(t4.points.map((p) => p.sessionId)).toEqual(['mid', 'recent']);
-    expect(t4.points[0].difficultyPct).toBe(50); // grade 6 vs max 7
-    expect(t4.points[1].difficultyPct).toBe(100); // grade 7 vs max 7
+    expect(t4.points[0].volume).toBe(3.6); // 2 + 2*0.8
+    expect(t4.points[0].peakDifficultyPct).toBe(100);
+    expect(t4.points[1].difficultyPct).toBe(100);
+    expect(t4.points[1].volume).toBe(1.8); // 0.8 + 1
+    expect(t4.windowZones).toEqual({ easy: 0, capacity: 2, strength: 3.4, project: 0 });
+    expect(t4.maxVolume).toBe(3.6);
     expect(t4.tags).toEqual([
       { tag: 'crimp', count: 2 },
       { tag: 'pumped', count: 1 },
@@ -336,6 +809,7 @@ describe('computePeriodTimeline', () => {
     const tAll = computePeriodTimeline([sOld, sMid, sRecent, sEmpty], 'all', now);
     expect(tAll.points.map((p) => p.sessionId)).toEqual(['old', 'mid', 'recent']);
     expect(tAll.points[0].difficultyPct).toBe(25); // old grade 5 vs current max 7
+    expect(tAll.windowZones.easy).toBe(1);
     expect(tAll.tags.map((t) => t.tag)).toContain('oldtag');
   });
 });
