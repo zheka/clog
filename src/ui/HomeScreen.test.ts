@@ -85,16 +85,71 @@ describe('Home screen', () => {
     expect(rows[1].querySelector('.after-badge')!.textContent).toBe('hard');
     expect(rows[2].querySelector('.after-badge')!.textContent).toBe('easy');
 
-    // Graph defaults to 4w (excludes Oct 28 session)
-    expect(document.querySelectorAll('.svg-difficulty-dot')).toHaveLength(2);
-    expect(document.querySelectorAll('.svg-load-bar')).toHaveLength(2);
+    // Graph defaults to 4w (excludes Oct 28 session): intensity dots, zone-stacked volume bars, volume split
+    expect(document.querySelectorAll('.svg-zone-band')).toHaveLength(4);
+    expect(document.querySelectorAll('.svg-intensity-dot')).toHaveLength(2);
+    expect(document.querySelectorAll('.svg-volume-bar')).toHaveLength(2);
+    expect($('windowVolumeSplit')).not.toBeNull();
+    expect($('windowVolumeSplit').textContent).toContain('Easy');
+    expect($('windowVolumeSplit').textContent).toContain('Capacity');
+    expect($('windowVolumeSplit').textContent).toContain('Strength');
+    expect($('windowVolumeSplit').textContent).toContain('Project');
     expect($('periodTags').textContent).toContain('crimp 2');
     expect($('periodTags').textContent).not.toContain('pumped');
 
-    // Switching to `all` includes Oct 28
+    // Switching to `all` includes Oct 28 and breaks the line across the >10d gap
     q('[data-range="all"]').click();
-    expect(document.querySelectorAll('.svg-difficulty-dot')).toHaveLength(3);
+    expect(document.querySelectorAll('.svg-intensity-dot')).toHaveLength(3);
+    expect(document.querySelectorAll('.svg-volume-bar')).toHaveLength(3);
+    expect(document.querySelectorAll('.svg-intensity-line')).toHaveLength(1);
     expect($('periodTags').textContent).toContain('pumped 1');
+  });
+
+  it('renders peak stems, hollow projecting dots, and 8-week median volume line on the Home graph', async () => {
+    const s1 = session({
+      id: 's1',
+      startedAt: '2026-12-05T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        attempt({ id: 'a1', loggedAt: '2026-12-05T10:05:00Z', grade: '5', outcome: 'flash' }),
+        attempt({ id: 'a2', loggedAt: '2026-12-05T10:15:00Z', grade: '5', outcome: 'flash' }),
+        attempt({ id: 'a3', loggedAt: '2026-12-05T10:25:00Z', grade: '7', outcome: 'fail' }),
+        attempt({ id: 'a4', loggedAt: '2026-12-05T10:35:00Z', grade: '7', outcome: 'fail' }),
+      ],
+    });
+    const s2 = session({
+      id: 's2',
+      startedAt: '2026-12-12T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        attempt({ id: 'a5', loggedAt: '2026-12-12T10:05:00Z', grade: '6', outcome: 'send' }),
+        attempt({ id: 'a6', loggedAt: '2026-12-12T10:15:00Z', grade: '7', outcome: 'fail' }),
+        attempt({ id: 'a7', loggedAt: '2026-12-12T10:25:00Z', grade: '7', outcome: 'send' }),
+      ],
+    });
+    const s3 = session({
+      id: 's3',
+      startedAt: '2026-12-20T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        attempt({ id: 'a8', loggedAt: '2026-12-20T10:05:00Z', grade: '7', outcome: 'fail' }),
+        attempt({ id: 'a9', loggedAt: '2026-12-20T10:15:00Z', grade: '8', outcome: 'fail' }),
+        attempt({ id: 'a10', loggedAt: '2026-12-20T10:25:00Z', grade: '8', outcome: 'fail' }),
+      ],
+    });
+
+    await start([s1, s2, s3]);
+    // 3 sessions in 8w -> dashed median volume reference line rendered
+    expect(document.querySelector('.svg-median-line')).not.toBeNull();
+    // Mixed-grade sessions produce vertical stems up to top-25% Peak
+    expect(document.querySelectorAll('.svg-peak-stem').length).toBeGreaterThanOrEqual(1);
+    // Projecting session (s3: 0% sends, Peak >= 100%) renders as a hollow ring
+    const projDot = q('.svg-intensity-dot[data-point-session="s3"]');
+    expect(projDot.classList.contains('projecting')).toBe(true);
+    expect(projDot.classList.contains('mode-project')).toBe(true);
+    // Sending strength session (s2) is solid (not projecting)
+    const sendDot = q('.svg-intensity-dot[data-point-session="s2"]');
+    expect(sendDot.classList.contains('projecting')).toBe(false);
   });
 
   it('prefills new session location from previous session and opens Session screen expanded', async () => {

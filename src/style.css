@@ -12,6 +12,10 @@
   --failure: #ef4444;
   --work: #6b7280;
   --warn: #f59e0b;
+  --zone-easy: #10b981;
+  --zone-capacity: #38bdf8;
+  --zone-strength: #f59e0b;
+  --zone-project: #ef4444;
   --chip-bg: #2d3748;
   --chip-border: #4a5568;
   /* Narrowest a chip gets, so short values (a one-digit grade) are still easy to tap */
@@ -261,10 +265,51 @@ main {
   font-size: 11px;
 }
 
-.svg-difficulty-line {
+.svg-zone-band.zone-easy {
+  fill: rgba(16, 185, 129, 0.08);
+}
+
+.svg-zone-band.zone-capacity {
+  fill: rgba(56, 189, 248, 0.08);
+}
+
+.svg-zone-band.zone-strength {
+  fill: rgba(245, 158, 11, 0.08);
+}
+
+.svg-zone-band.zone-project {
+  fill: rgba(239, 68, 68, 0.09);
+}
+
+.svg-band-label {
+  font-size: 7.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.svg-band-label.zone-easy {
+  fill: var(--zone-easy);
+}
+
+.svg-band-label.zone-capacity {
+  fill: var(--zone-capacity);
+}
+
+.svg-band-label.zone-strength {
+  fill: var(--zone-strength);
+}
+
+.svg-band-label.zone-project {
+  fill: var(--zone-project);
+}
+
+.svg-intensity-line {
   fill: none;
-  stroke: var(--primary);
-  stroke-width: 2;
+  stroke: rgba(243, 244, 246, 0.45);
+  stroke-width: 1.5;
   stroke-linejoin: round;
   stroke-linecap: round;
 }
@@ -276,29 +321,154 @@ main {
   opacity: 0.7;
 }
 
-.svg-difficulty-dot {
-  fill: var(--primary);
+.svg-peak-stem,
+.svg-peak-cap {
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  opacity: 0.85;
+}
+
+.svg-peak-stem.mode-easy,
+.svg-peak-cap.mode-easy {
+  stroke: var(--zone-easy);
+}
+
+.svg-peak-stem.mode-capacity,
+.svg-peak-cap.mode-capacity {
+  stroke: var(--zone-capacity);
+}
+
+.svg-peak-stem.mode-strength,
+.svg-peak-cap.mode-strength {
+  stroke: var(--zone-strength);
+}
+
+.svg-peak-stem.mode-project,
+.svg-peak-cap.mode-project {
+  stroke: var(--zone-project);
+}
+
+.svg-intensity-dot {
   stroke: var(--card-bg);
   stroke-width: 1.5;
   cursor: pointer;
 }
 
-.svg-difficulty-dot.after--1 {
-  fill: var(--success);
+.svg-intensity-dot.mode-easy {
+  fill: var(--zone-easy);
 }
 
-.svg-difficulty-dot.after-0 {
-  fill: var(--primary);
+.svg-intensity-dot.mode-capacity {
+  fill: var(--zone-capacity);
 }
 
-.svg-difficulty-dot.after-1 {
-  fill: var(--failure);
+.svg-intensity-dot.mode-strength {
+  fill: var(--zone-strength);
 }
 
-.svg-load-bar {
-  fill: var(--send);
-  opacity: 0.85;
+.svg-intensity-dot.mode-project {
+  fill: var(--zone-project);
+}
+
+.svg-intensity-dot.projecting {
+  fill: var(--card-bg);
+  stroke-width: 2;
+}
+
+.svg-intensity-dot.projecting.mode-easy {
+  stroke: var(--zone-easy);
+}
+
+.svg-intensity-dot.projecting.mode-capacity {
+  stroke: var(--zone-capacity);
+}
+
+.svg-intensity-dot.projecting.mode-strength {
+  stroke: var(--zone-strength);
+}
+
+.svg-intensity-dot.projecting.mode-project {
+  stroke: var(--zone-project);
+}
+
+.svg-volume-bar {
   cursor: pointer;
+}
+
+.svg-zone-seg {
+  opacity: 0.9;
+}
+
+.svg-zone-seg.zone-easy,
+.volume-split-seg.zone-easy,
+.zone-dot.zone-easy {
+  fill: var(--zone-easy);
+  background: var(--zone-easy);
+}
+
+.svg-zone-seg.zone-capacity,
+.volume-split-seg.zone-capacity,
+.zone-dot.zone-capacity {
+  fill: var(--zone-capacity);
+  background: var(--zone-capacity);
+}
+
+.svg-zone-seg.zone-strength,
+.volume-split-seg.zone-strength,
+.zone-dot.zone-strength {
+  fill: var(--zone-strength);
+  background: var(--zone-strength);
+}
+
+.svg-zone-seg.zone-project,
+.volume-split-seg.zone-project,
+.zone-dot.zone-project {
+  fill: var(--zone-project);
+  background: var(--zone-project);
+}
+
+/* 1-line Window Volume Split */
+.volume-split {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.volume-split-bar {
+  display: flex;
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--input-bg);
+}
+
+.volume-split-seg {
+  height: 100%;
+  min-width: 2px;
+}
+
+.volume-split-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.volume-split-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.zone-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
 }
 
 .period-tags,

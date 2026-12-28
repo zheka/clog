@@ -79,8 +79,12 @@ test('imports a backup: Home shows period graph & newest-first sessions, mixed s
   await page.goto('');
   await importBackup(page);
 
-  // Periodization graph and newest-first sessions on Home
+  // Periodization graph (uncoupled Intensity & Zone-Stacked Volume + Window Volume Split) and newest-first sessions on Home
   await expect(page.locator('#periodGraphSvg')).toBeVisible();
+  await expect(page.locator('.svg-zone-band')).toHaveCount(4);
+  await expect(page.locator('.svg-intensity-dot')).toHaveCount(3);
+  await expect(page.locator('.svg-volume-bar')).toHaveCount(3);
+  await expect(page.locator('#windowVolumeSplit')).toBeVisible();
   const rows = page.locator('.session-row');
   await expect(rows.nth(0)).toContainText('Crag Hall');
   await expect(rows.nth(0)).toContainText('easy');

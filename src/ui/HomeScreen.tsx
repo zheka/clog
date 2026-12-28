@@ -78,7 +78,7 @@ function SessionRow({
   if (duration !== '—') metaParts.push(duration);
   metaParts.push(`${stats.tries} ${stats.tries === 1 ? 'try' : 'tries'}`);
   if (stats.tries > 0) {
-    metaParts.push(`load ${stats.load}`);
+    metaParts.push(`vol ${stats.volume}`);
     metaParts.push(`${stats.difficultyPct}% max`);
   }
 
