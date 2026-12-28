@@ -23,6 +23,7 @@ export interface SessionInput {
 
 export interface SessionPatch {
   location?: string;
+  startedAt?: string;
   /** Pass `null` to clear, `undefined` to leave unchanged. */
   before?: Rating | null;
   /** Pass `null` to clear, `undefined` to leave unchanged. */
@@ -44,7 +45,7 @@ export function createSession(input: SessionInput, now = new Date()): Session {
 export function updateSession(session: Session, patch: SessionPatch): Session {
   const next: Session = {
     id: session.id,
-    startedAt: session.startedAt,
+    startedAt: patch.startedAt !== undefined ? patch.startedAt : session.startedAt,
     location: patch.location !== undefined ? patch.location : session.location,
     attempts: session.attempts,
   };
@@ -67,6 +68,40 @@ export function localDay(iso: string): string {
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** Local date & time formatted for `<input type="datetime-local">`, e.g. "2026-12-27T10:50". */
+export function toLocalDateTimeInput(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const LOCAL_DATETIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
+
+/** Parses a `<input type="datetime-local">` value in local time to an ISO string, or `null`. */
+export function fromLocalDateTimeInput(value: string): string | null {
+  const m = LOCAL_DATETIME.exec(value.trim());
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  const second = m[6] ? Number(m[6]) : 0;
+  const d = new Date(year, month - 1, day, hour, minute, second, 0);
+  if (
+    Number.isNaN(d.getTime()) ||
+    d.getFullYear() !== year ||
+    d.getMonth() !== month - 1 ||
+    d.getDate() !== day ||
+    d.getHours() !== hour ||
+    d.getMinutes() !== minute
+  ) {
+    return null;
+  }
+  return d.toISOString();
 }
 
 /** Short local date without year, e.g. "Dec 27". */

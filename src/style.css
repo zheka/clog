@@ -86,6 +86,7 @@ body {
   min-height: 100vh;
   min-height: 100dvh;
   overflow-x: hidden;
+  overflow-anchor: none;
 }
 
 .app-container {
@@ -207,11 +208,12 @@ h1 {
 
 main {
   flex: 1;
+  display: flex;
+  flex-direction: column;
   padding: 16px;
   padding-left: calc(16px + var(--safe-left));
   padding-right: calc(16px + var(--safe-right));
-  /* room to scroll the last card above the + button */
-  padding-bottom: calc(90px + var(--safe-bottom));
+  padding-bottom: 0;
 }
 
 .empty-state {
@@ -224,9 +226,20 @@ main {
 /* Home screen */
 .home-screen,
 .session-screen {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  /* room to scroll the last card above the + button */
+  padding-bottom: calc(90px + var(--safe-bottom));
+}
+
+.session-screen.details-open {
+  padding-bottom: calc(20px + var(--safe-bottom));
+}
+
+.session-screen.details-open > :not(#sessionDetailsBody) {
+  display: none;
 }
 
 /* Periodization graph card */
@@ -679,17 +692,19 @@ main {
 
 /* Session screen: stats & details */
 .session-details-panel {
+  flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  background: var(--card-bg);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 12px 14px;
+  gap: 14px;
 }
 
 .session-details-panel.hidden {
   display: none;
+}
+
+.session-details-panel .form-actions {
+  margin-top: auto;
+  padding-top: 16px;
 }
 
 .rating-row {
@@ -1289,6 +1304,24 @@ main {
   transform: translateY(0);
 }
 
+.modal-sheet.fullscreen {
+  min-height: 100vh;
+  min-height: 100dvh;
+  max-height: 100vh;
+  max-height: 100dvh;
+  border-radius: 0;
+  padding-bottom: calc(20px + var(--safe-bottom));
+}
+
+.modal-sheet.fullscreen #attemptForm {
+  flex: 1;
+}
+
+.modal-sheet.fullscreen .form-actions {
+  margin-top: auto;
+  padding-top: 16px;
+}
+
 .modal-header {
   display: flex;
   justify-content: space-between;
@@ -1382,8 +1415,10 @@ label {
 }
 
 input[type='text'],
-input[type='number'] {
+input[type='number'],
+input[type='datetime-local'] {
   width: 100%;
+  min-width: 0;
   padding: 10px 12px;
   background: var(--input-bg);
   border: 1px solid var(--border);
@@ -1394,8 +1429,14 @@ input[type='number'] {
   outline: none;
 }
 
+input[type='datetime-local'] {
+  min-height: 44px;
+  font-variant-numeric: tabular-nums;
+}
+
 input[type='text']:focus,
-input[type='number']:focus {
+input[type='number']:focus,
+input[type='datetime-local']:focus {
   border-color: var(--primary);
 }
 
@@ -1610,34 +1651,41 @@ input[type='number']:focus {
 
 .form-actions {
   display: flex;
+  justify-content: flex-start;
   gap: 10px;
 }
 
 .delete-btn {
-  width: 100%;
-  padding: 14px;
-  background: rgba(239, 68, 68, 0.15);
+  width: auto;
+  padding: 8px 14px;
+  background: rgba(239, 68, 68, 0.12);
   color: var(--failure);
-  border: 1px solid var(--failure);
+  border: 1px solid rgba(239, 68, 68, 0.45);
   border-radius: 8px;
-  font-size: 0.95rem;
+  font-size: 0.85rem;
   font-weight: 600;
   cursor: pointer;
   display: none;
   text-align: center;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .delete-btn.visible {
-  display: block;
+  display: inline-flex;
+  align-items: center;
+}
+
+.delete-btn:active {
+  background: rgba(239, 68, 68, 0.24);
 }
 
 .delete-btn.confirming {
   background: var(--failure);
+  border-color: var(--failure);
   color: #fff;
-}
-
-.delete-btn:active {
-  background: rgba(239, 68, 68, 0.25);
 }
 
 .menu-actions {

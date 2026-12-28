@@ -1,5 +1,6 @@
 import { effect, signal, type ReadonlySignal, type Signal } from '@preact/signals';
 import type { FunctionComponent } from 'preact';
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import { AFTER_LABELS, BEFORE_LABELS, formatDay, getActiveSession } from '../core/sessions';
 import { cleanText } from '../core/text';
 import type { Updates } from '../pwa';
@@ -22,7 +23,13 @@ type HistoryState =
       sessionId: string | null;
       draftStartedAt: string;
       hasHomeBack: boolean;
+      clogSheet?: 'attempt';
     };
+
+export interface AttemptSheetHandle {
+  isOpen: ReadonlySignal<boolean>;
+  close: () => void;
+}
 
 function isHistoryState(state: unknown): state is HistoryState {
   if (!state || typeof state !== 'object') return false;
@@ -38,6 +45,7 @@ export interface Views {
   detailsExpanded: ReadonlySignal<boolean>;
   toggleDetails: () => void;
   setLocationEmpty: (empty: boolean) => void;
+  setDraftStartedAt: (iso: string) => void;
   MenuSheet: FunctionComponent;
   AttemptSheet: FunctionComponent;
   openMenu: () => void;
@@ -68,7 +76,7 @@ export function createInitialRoute(store: Store): Route {
  * and syncs Home <-> Session transitions with browser history so swipe-back returns Home instead
  * of closing the app.
  */
-export function createNavigation(store: Store) {
+export function createNavigation(store: Store, attemptSheet?: AttemptSheetHandle) {
   const initial = createInitialRoute(store);
   const route = signal<Route>(initial);
   const locationEmpty = signal(false);
@@ -91,18 +99,21 @@ export function createNavigation(store: Store) {
     initial.screen === 'session' &&
     initialState?.clogScreen === 'session' &&
     initialState.hasHomeBack;
-  // True while `history.back()` is in flight (resolves asynchronously via `popstate`).
-  let pendingBack = false;
+  // Whether an AttemptSheet history entry is currently pushed on top of the Session entry.
+  let hasSheetBack = false;
+  // Number of programmatic `history.back()` / `history.go()` calls currently in flight.
+  let pendingBacks = 0;
 
-  function toHistoryState(r: Route, homeBack: boolean): HistoryState {
-    return r.screen === 'home'
-      ? { clogScreen: 'home' }
-      : {
-          clogScreen: 'session',
-          sessionId: r.sessionId,
-          draftStartedAt: r.draftStartedAt,
-          hasHomeBack: homeBack,
-        };
+  function toHistoryState(r: Route, homeBack: boolean, sheet?: 'attempt'): HistoryState {
+    if (r.screen === 'home') return { clogScreen: 'home' };
+    const state: Extract<HistoryState, { clogScreen: 'session' }> = {
+      clogScreen: 'session',
+      sessionId: r.sessionId,
+      draftStartedAt: r.draftStartedAt,
+      hasHomeBack: homeBack,
+    };
+    if (sheet) state.clogSheet = sheet;
+    return state;
   }
 
   function replaceHistory(r: Route, homeBack: boolean) {
@@ -114,17 +125,34 @@ export function createNavigation(store: Store) {
     hasHomeBack = true;
   }
 
+  function pushSheetHistory(r: Extract<Route, { screen: 'session' }>) {
+    window.history.pushState(toHistoryState(r, hasHomeBack, 'attempt'), '');
+    hasSheetBack = true;
+  }
+
   replaceHistory(initial, hasHomeBack);
 
   function goHome() {
     route.value = { screen: 'home' };
     locationEmpty.value = false;
     detailsExpanded.value = false;
+    let steps = 0;
+    if (hasSheetBack) {
+      hasSheetBack = false;
+      steps++;
+    }
     if (hasHomeBack) {
       hasHomeBack = false;
-      pendingBack = true;
-      window.history.back();
-    } else if (!pendingBack) {
+      steps++;
+    }
+    if (attemptSheet?.isOpen.peek()) {
+      attemptSheet.close();
+    }
+    if (steps > 0) {
+      pendingBacks++;
+      if (steps === 1) window.history.back();
+      else window.history.go(-steps);
+    } else if (pendingBacks === 0) {
       replaceHistory({ screen: 'home' }, false);
     }
   }
@@ -133,7 +161,7 @@ export function createNavigation(store: Store) {
     const wasSession = route.peek().screen === 'session';
     route.value = next;
     detailsExpanded.value = next.startExpanded || !sessionHasLocation(next.sessionId);
-    if (pendingBack) return; // popstate from the in-flight back() will push this route
+    if (pendingBacks > 0) return; // popstate from in-flight back() will push this route
     if (wasSession) {
       replaceHistory(next, hasHomeBack);
     } else {
@@ -145,9 +173,21 @@ export function createNavigation(store: Store) {
     detailsExpanded.value = !detailsExpanded.value || locationEmpty.value;
   }
 
+  function collapseDetails() {
+    if (!locationEmpty.value) detailsExpanded.value = false;
+  }
+
   function setLocationEmpty(empty: boolean) {
     locationEmpty.value = empty;
     if (empty) detailsExpanded.value = true;
+  }
+
+  function setDraftStartedAt(iso: string) {
+    const current = route.peek();
+    if (current.screen !== 'session' || current.sessionId !== null) return;
+    const next: Extract<Route, { screen: 'session' }> = { ...current, draftStartedAt: iso };
+    route.value = next;
+    if (pendingBacks === 0 && !hasSheetBack) replaceHistory(next, hasHomeBack);
   }
 
   function promoteDraft(sessionId: string) {
@@ -160,7 +200,7 @@ export function createNavigation(store: Store) {
       draftStartedAt: current.draftStartedAt,
     };
     route.value = next;
-    if (!pendingBack) replaceHistory(next, hasHomeBack);
+    if (pendingBacks === 0 && !hasSheetBack) replaceHistory(next, hasHomeBack);
   }
 
   function openSession(sessionId: string) {
@@ -199,30 +239,52 @@ export function createNavigation(store: Store) {
   }
 
   function onPopState(event: PopStateEvent) {
-    if (pendingBack) {
-      pendingBack = false;
+    const state = isHistoryState(event.state) ? event.state : null;
+
+    if (pendingBacks > 0) {
+      pendingBacks--;
+      if (pendingBacks > 0) return;
       const current = route.peek();
       if (current.screen === 'session') {
-        pushSessionHistory(current);
+        if (state?.clogScreen !== 'session') pushSessionHistory(current);
+        if (attemptSheet?.isOpen.peek() && !hasSheetBack) pushSheetHistory(current);
+      } else if (state?.clogScreen === 'session' && state.hasHomeBack) {
+        pendingBacks++;
+        window.history.back();
+      } else {
+        replaceHistory({ screen: 'home' }, false);
       }
       return;
     }
 
-    const state = isHistoryState(event.state) ? event.state : null;
+    // Swipe-back from an open AttemptSheet closes the sheet and keeps the Session screen open.
+    if (hasSheetBack && !(state?.clogScreen === 'session' && state.clogSheet === 'attempt')) {
+      hasSheetBack = false;
+      attemptSheet?.close();
+      if (state?.clogScreen === 'session' && route.peek().screen === 'session') {
+        hasHomeBack = state.hasHomeBack;
+        return;
+      }
+    }
+
     if (state?.clogScreen === 'session' && store.status.peek().kind === 'ready') {
       const sess =
         state.sessionId !== null
           ? store.state.peek().sessions.find((s) => s.id === state.sessionId)
           : undefined;
       if (sess) {
-        route.value = {
+        const nextRoute: Extract<Route, { screen: 'session' }> = {
           screen: 'session',
           sessionId: sess.id,
           startExpanded: false,
           draftStartedAt: sess.startedAt,
         };
+        route.value = nextRoute;
         detailsExpanded.value = !cleanText(sess.location);
         hasHomeBack = state.hasHomeBack;
+        if (state.clogSheet === 'attempt') {
+          replaceHistory(nextRoute, state.hasHomeBack);
+        }
         return;
       }
       // Forward navigation landed on a deleted or unsaved-draft session: bounce back to Home.
@@ -231,7 +293,7 @@ export function createNavigation(store: Store) {
         locationEmpty.value = false;
         detailsExpanded.value = false;
         hasHomeBack = false;
-        pendingBack = true;
+        pendingBacks++;
         window.history.back();
         return;
       }
@@ -241,6 +303,8 @@ export function createNavigation(store: Store) {
     locationEmpty.value = false;
     detailsExpanded.value = false;
     hasHomeBack = false;
+    hasSheetBack = false;
+    attemptSheet?.close();
   }
 
   const stopSync = effect(() => {
@@ -256,10 +320,27 @@ export function createNavigation(store: Store) {
     }
   });
 
+  const stopSheetSync = attemptSheet
+    ? effect(() => {
+        const open = attemptSheet.isOpen.value;
+        const current = route.peek();
+        if (open) {
+          if (current.screen === 'session' && !hasSheetBack && pendingBacks === 0) {
+            pushSheetHistory(current);
+          }
+        } else if (hasSheetBack) {
+          hasSheetBack = false;
+          pendingBacks++;
+          window.history.back();
+        }
+      })
+    : undefined;
+
   window.addEventListener('popstate', onPopState);
 
   function dispose() {
     stopSync();
+    stopSheetSync?.();
     window.removeEventListener('popstate', onPopState);
   }
 
@@ -268,7 +349,9 @@ export function createNavigation(store: Store) {
     locationEmpty,
     detailsExpanded,
     toggleDetails,
+    collapseDetails,
     setLocationEmpty,
+    setDraftStartedAt,
     goHome,
     openSession,
     openNewSession,
@@ -286,6 +369,33 @@ export function App({ views, updates }: { views: Views | null; updates: Updates 
   const route: Route = app ? app.route.value : { screen: 'home' };
   const sessions = app ? app.store.state.value.sessions : [];
 
+  // Reset scroll to the top whenever opening a session (or expanding its details), and restore
+  // Home's scroll position when returning to Home.
+  const homeScrollRef = useRef(0);
+  const prevScreenRef = useRef<Route['screen']>(route.screen);
+  const routeKey =
+    route.screen === 'session' ? `session:${route.sessionId ?? route.draftStartedAt}` : 'home';
+  const detailsExpanded = app ? app.detailsExpanded.value : false;
+
+  if (prevScreenRef.current === 'home' && route.screen === 'session') {
+    homeScrollRef.current = window.scrollY;
+  }
+  prevScreenRef.current = route.screen;
+
+  useLayoutEffect(() => {
+    if (route.screen === 'session') {
+      window.scrollTo(0, 0);
+    } else {
+      window.scrollTo(0, homeScrollRef.current);
+    }
+  }, [routeKey]);
+
+  useLayoutEffect(() => {
+    if (route.screen === 'session' && detailsExpanded) {
+      window.scrollTo(0, 0);
+    }
+  }, [detailsExpanded]);
+
   const activeSession =
     route.screen === 'session' && route.sessionId !== null
       ? sessions.find((s) => s.id === route.sessionId)
@@ -293,7 +403,7 @@ export function App({ views, updates }: { views: Views | null; updates: Updates 
 
   const sessionTitle =
     route.screen === 'session'
-      ? `${activeSession?.location || 'New session'} · ${formatDay(activeSession?.startedAt ?? route.draftStartedAt)}`
+      ? `${formatDay(activeSession?.startedAt ?? route.draftStartedAt)} · ${activeSession?.location || 'New session'}`
       : '';
 
   const before = activeSession?.before;
@@ -376,6 +486,7 @@ export function App({ views, updates }: { views: Views | null; updates: Updates 
               draftStartedAt={route.draftStartedAt}
               expanded={app.detailsExpanded.value}
               onDraftCreated={app.promoteDraft}
+              onDraftStartedAtChange={app.setDraftStartedAt}
               onLocationEmptyChange={app.setLocationEmpty}
               onEditAttempt={app.openEditAttempt}
               onDeleted={app.goHome}

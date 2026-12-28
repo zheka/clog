@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   createSession,
+  fromLocalDateTimeInput,
   getActiveSession,
   isSessionActive,
   lastActivityTime,
   localDay,
   sessionActivities,
   sortSessionsByTime,
+  toLocalDateTimeInput,
   updateSession,
 } from './sessions';
 import { makeAttempt, makeSession } from './test-helpers';
@@ -25,16 +27,32 @@ describe('createSession / updateSession', () => {
     expect('after' in s).toBe(false);
   });
 
-  it('updates location and sets or clears before/after ratings', () => {
+  it('updates location, startedAt, and sets or clears before/after ratings', () => {
     const s = makeSession({ location: 'BW Ost' });
-    const rated = updateSession(s, { before: 1, after: 0, location: 'Boulderwelt' });
+    const rated = updateSession(s, {
+      before: 1,
+      after: 0,
+      location: 'Boulderwelt',
+      startedAt: '2026-12-25T09:30:00.000Z',
+    });
     expect(rated.location).toBe('Boulderwelt');
+    expect(rated.startedAt).toBe('2026-12-25T09:30:00.000Z');
     expect(rated.before).toBe(1);
     expect(rated.after).toBe(0);
 
     const cleared = updateSession(rated, { before: null, after: null });
     expect('before' in cleared).toBe(false);
     expect('after' in cleared).toBe(false);
+    expect(cleared.startedAt).toBe('2026-12-25T09:30:00.000Z');
+  });
+
+  it('round-trips local datetime-local values and rejects invalid inputs', () => {
+    const iso = fromLocalDateTimeInput('2026-12-24T18:45');
+    expect(iso).not.toBeNull();
+    expect(toLocalDateTimeInput(iso!)).toBe('2026-12-24T18:45');
+    expect(fromLocalDateTimeInput('')).toBeNull();
+    expect(fromLocalDateTimeInput('2026-02-30T10:00')).toBeNull();
+    expect(toLocalDateTimeInput('not-a-date')).toBe('');
   });
 });
 

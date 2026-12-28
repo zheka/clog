@@ -38,26 +38,34 @@ describe('Session screen', () => {
     q('[data-session-id="s-cur"]').click();
     expect($('sessionScreen')).not.toBeNull();
     expect($('sessionDetailsBody').classList.contains('hidden')).toBe(true);
-    expect($('sessionHeaderTitle').textContent).toContain('BW Ost');
+    expect($('sessionHeaderTitle').textContent).toMatch(/Dec 26 · BW Ost$/);
     expect($('sessionDetailsSummary').textContent).toContain('ok → normal');
 
     // Expand details
     $('sessionDetailsHeader').click();
     expect($('sessionDetailsBody').classList.contains('hidden')).toBe(false);
 
+    // Edit session date & time -> updates stored startedAt, header, and chronological order
+    const dtInput = $<HTMLInputElement>('sessionStartedAtInput');
+    dtInput.value = '2026-12-18T14:30';
+    dtInput.dispatchEvent(new Event('change', { bubbles: true }));
+    expect($('sessionHeaderTitle').textContent).toMatch(/Dec 18 · BW Ost$/);
+    expect(storedSessions()[0].id).toBe('s-cur');
+    expect(storedSessions()[1].id).toBe('s-old');
+
     // Location chip updates location
     clickChip('sessionLocationChips', 'Home Wall');
-    expect(storedSessions()[1].location).toBe('Home Wall');
+    expect(storedSessions()[0].location).toBe('Home Wall');
 
     // Toggle Before: tap strong (1), then tap again to clear
     q('#beforeRating [data-rating="1"]').click();
-    expect(storedSessions()[1].before).toBe(1);
+    expect(storedSessions()[0].before).toBe(1);
     q('#beforeRating [data-rating="1"]').click();
-    expect(storedSessions()[1].before).toBeUndefined();
+    expect(storedSessions()[0].before).toBeUndefined();
 
     // Toggle After: tap normal (0) which is already active -> clears
     q('#afterRating [data-rating="0"]').click();
-    expect(storedSessions()[1].after).toBeUndefined();
+    expect(storedSessions()[0].after).toBeUndefined();
 
     // Clearing location input disables + and keeps details open
     type('sessionLocationInput', '');
@@ -287,20 +295,25 @@ describe('Session screen', () => {
     expect($('sessionScreen')).toBeNull();
   });
 
-  it('returns to Home on browser back (swipe back) and closes any open AttemptSheet', async () => {
+  it('closes AttemptSheet on swipe back, then returns to Home on the next swipe back', async () => {
     await start([session({ id: 's1', startedAt: '2026-12-26T10:00:00Z', location: 'BW Ost' })]);
     expect($('homeScreen')).not.toBeNull();
 
-    // Home -> existing session -> open AttemptSheet -> swipe back returns Home and closes sheet
+    // Home -> existing session -> open AttemptSheet -> first swipe back closes sheet, stays on Session
     q('[data-session-id="s1"]').click();
     expect($('sessionScreen')).not.toBeNull();
     $('newAttemptBtn').click();
     expect($('attemptSheet').classList.contains('active')).toBe(true);
 
     window.history.back();
+    await vi.waitFor(() => expect($('attemptSheet').classList.contains('active')).toBe(false));
+    expect($('sessionScreen')).not.toBeNull();
+    expect($('homeScreen')).toBeNull();
+
+    // Second swipe back returns to Home
+    window.history.back();
     await vi.waitFor(() => expect($('homeScreen')).not.toBeNull());
     expect($('sessionScreen')).toBeNull();
-    expect($('attemptSheet').classList.contains('active')).toBe(false);
     expect(window.history.state).toEqual({ clogScreen: 'home' });
 
     // Home -> new session -> swipe back returns Home

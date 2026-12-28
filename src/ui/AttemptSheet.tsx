@@ -25,7 +25,7 @@ export function AttemptSheet({ form }: { form: AttemptForm }) {
         if (e.target === e.currentTarget) form.close();
       }}
     >
-      <div class="modal-sheet">
+      <div class="modal-sheet fullscreen">
         <div class="modal-header">
           <div class="modal-header-left">
             <span id="attemptSheetTitle" class="modal-title">

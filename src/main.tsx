@@ -41,8 +41,8 @@ function createViews(store: Store): Views {
     { signal: abortSignal },
   );
 
-  const nav = createNavigation(store);
   const form = createAttemptForm(store);
+  const nav = createNavigation(store, form);
   const menu = createMenuSheet(store, updates, nav.goHome);
   const stopCloseSheets = effect(() => {
     const screen = nav.route.value.screen;
@@ -58,6 +58,7 @@ function createViews(store: Store): Views {
     detailsExpanded: nav.detailsExpanded,
     toggleDetails: nav.toggleDetails,
     setLocationEmpty: nav.setLocationEmpty,
+    setDraftStartedAt: nav.setDraftStartedAt,
     MenuSheet: menu.MenuSheet,
     AttemptSheet: () => <AttemptSheet form={form} />,
     openMenu: menu.open,
@@ -68,6 +69,7 @@ function createViews(store: Store): Views {
     openNewAttempt: () => {
       const current = nav.route.peek();
       if (current.screen === 'session' && current.sessionId) {
+        nav.collapseDetails();
         form.openNew(current.sessionId);
       }
     },

@@ -1,7 +1,14 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { config, findActivity, outcomeCategory } from '../config';
 import { getField } from '../core/attempt';
-import { AFTER_LABELS, BEFORE_LABELS, formatTime, isSessionActive } from '../core/sessions';
+import {
+  AFTER_LABELS,
+  BEFORE_LABELS,
+  formatTime,
+  fromLocalDateTimeInput,
+  isSessionActive,
+  toLocalDateTimeInput,
+} from '../core/sessions';
 import {
   buildGradeBaseline,
   computeCalibratedGradeGuide,
@@ -31,6 +38,7 @@ interface Props {
   /** Controlled by the sticky session header toggle. */
   expanded: boolean;
   onDraftCreated: (id: string) => void;
+  onDraftStartedAtChange: (iso: string) => void;
   onLocationEmptyChange: (empty: boolean) => void;
   onEditAttempt: (sessionId: string, attemptId: string) => void;
   onDeleted: () => void;
@@ -46,6 +54,7 @@ export function SessionScreen({
   draftStartedAt,
   expanded,
   onDraftCreated,
+  onDraftStartedAtChange,
   onLocationEmptyChange,
   onEditAttempt,
   onDeleted,
@@ -60,6 +69,7 @@ export function SessionScreen({
   const [locationText, setLocationText] = useState(session?.location ?? '');
   const [typedLocation, setTypedLocation] = useState(false);
   const locationInputRef = useRef<HTMLInputElement>(null);
+  const startedAtInputRef = useRef<HTMLInputElement>(null);
 
   // Sync local location input when switching to a different session or when another window edits it.
   const storedLocation = session?.location ?? '';
@@ -89,9 +99,29 @@ export function SessionScreen({
   // If this session was deleted (e.g. in another window), leave the screen cleanly.
   if (sessionId !== null && !session) return null;
 
+  const startedAt = session?.startedAt ?? draftStartedAt;
+  const startedAtInputValue = toLocalDateTimeInput(startedAt);
   const before = session ? session.before : draftBefore;
   const after = session ? session.after : draftAfter;
   const attempts = session?.attempts ?? [];
+
+  function saveStartedAt(raw: string) {
+    const iso = fromLocalDateTimeInput(raw);
+    if (!iso) {
+      if (startedAtInputRef.current) startedAtInputRef.current.value = startedAtInputValue;
+      return;
+    }
+    if (sessionId === null) {
+      onDraftStartedAtChange(iso);
+      return;
+    }
+    if (iso === session?.startedAt) return;
+    if (
+      !reported(store.updateSession(sessionId, { startedAt: iso }), "Couldn't update the session")
+    ) {
+      if (startedAtInputRef.current) startedAtInputRef.current.value = startedAtInputValue;
+    }
+  }
 
   function revertLocation() {
     setLocationText(storedLocation);
@@ -213,12 +243,24 @@ export function SessionScreen({
   const flashLabel = hasOnsight && hasFlash ? 'onsight/flash' : hasOnsight ? 'onsight' : 'flash';
 
   return (
-    <div id="sessionScreen" class="session-screen">
+    <div id="sessionScreen" class={expanded ? 'session-screen details-open' : 'session-screen'}>
       {/* Section 1: Collapsible Session details (toggled from sticky header) */}
       <section
         id="sessionDetailsBody"
         class={expanded ? 'session-details-panel' : 'session-details-panel hidden'}
       >
+        <div class="rating-row">
+          <label for="sessionStartedAtInput">Start</label>
+          <input
+            ref={startedAtInputRef}
+            id="sessionStartedAtInput"
+            type="datetime-local"
+            class="datetime-input"
+            value={startedAtInputValue}
+            onChange={(e) => saveStartedAt(e.currentTarget.value)}
+          />
+        </div>
+
         <div class="form-group">
           <label for="sessionLocationInput">Location</label>
           <DoneInput

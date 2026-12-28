@@ -174,10 +174,11 @@ export function createStore(storage: SavedText): Store {
     updateSession(sessionId, patch) {
       return change((s) => {
         if (!s.sessions.some((sess) => sess.id === sessionId)) return 'gone';
+        const updated = s.sessions.map((sess) =>
+          sess.id === sessionId ? applySessionPatch(sess, patch) : sess,
+        );
         return {
-          sessions: s.sessions.map((sess) =>
-            sess.id === sessionId ? applySessionPatch(sess, patch) : sess,
-          ),
+          sessions: patch.startedAt !== undefined ? sortSessionsByTime(updated) : updated,
         };
       });
     },

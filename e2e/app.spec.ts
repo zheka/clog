@@ -104,9 +104,14 @@ test('imports a backup: Home shows period graph & newest-first sessions, mixed s
   await expect(page.locator('.attempt-card')).toHaveCount(4);
   await expect(page.locator('.activity-badge')).toHaveCount(4);
 
-  // Back to Home and open single-activity session (Demo Gym): no activity badges
+  // Back to Home and open single-activity session (Demo Gym): starts at top of page even if Home was scrolled
   await page.locator('#backToHomeBtn').click();
+  await page.setViewportSize({ width: 393, height: 500 });
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   await rows.nth(2).click();
+  await expect(page.locator('#sessionScreen')).toBeVisible();
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
   await expect(page.locator('.attempt-card')).toHaveCount(6);
   await expect(page.locator('.activity-badge')).toHaveCount(0);
 });
@@ -118,8 +123,13 @@ test('browser back (swipe back) returns from Session to Home instead of leaving 
   await importBackup(page);
   const homeUrl = page.url();
 
-  // Home -> existing session -> browser back returns to Home
+  // Home -> existing session -> open AttemptSheet -> swipe back closes sheet, next swipe back returns Home
   await page.locator('.session-row').first().click();
+  await expect(page.locator('#sessionScreen')).toBeVisible();
+  await page.locator('#newAttemptBtn').click();
+  await expect(page.locator('#attemptSheet')).toHaveClass(/active/);
+  await page.goBack();
+  await expect(page.locator('#attemptSheet')).not.toHaveClass(/active/);
   await expect(page.locator('#sessionScreen')).toBeVisible();
   await page.goBack();
   expect(page.url()).toBe(homeUrl);
