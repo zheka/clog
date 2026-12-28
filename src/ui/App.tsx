@@ -1,4 +1,4 @@
-import { effect, signal, type Signal } from '@preact/signals';
+import { effect, signal, type ReadonlySignal, type Signal } from '@preact/signals';
 import type { FunctionComponent } from 'preact';
 import { formatDay, getActiveSession } from '../core/sessions';
 import type { Updates } from '../pwa';
@@ -13,16 +13,32 @@ export type Route =
   | { screen: 'home' }
   | { screen: 'session'; sessionId: string | null; startExpanded: boolean; draftStartedAt: string };
 
+type HistoryState =
+  | { clogScreen: 'home' }
+  | {
+      clogScreen: 'session';
+      sessionId: string | null;
+      draftStartedAt: string;
+      hasHomeBack: boolean;
+    };
+
+function isHistoryState(state: unknown): state is HistoryState {
+  if (!state || typeof state !== 'object') return false;
+  const screen = (state as { clogScreen?: unknown }).clogScreen;
+  return screen === 'home' || screen === 'session';
+}
+
 /** The running app: its store, navigation, and views (null when storage can't be read at all). */
 export interface Views {
   store: Store;
-  route: Signal<Route>;
+  route: ReadonlySignal<Route>;
   locationEmpty: Signal<boolean>;
   MenuSheet: FunctionComponent;
   AttemptSheet: FunctionComponent;
   openMenu: () => void;
   openNewSession: () => void;
   openSession: (sessionId: string) => void;
+  promoteDraft: (sessionId: string) => void;
   goHome: () => void;
   openNewAttempt: () => void;
   openEditAttempt: (sessionId: string, attemptId: string) => void;
@@ -42,38 +58,93 @@ export function createInitialRoute(store: Store): Route {
   return { screen: 'home' };
 }
 
-/** Keeps route valid when sessions disappear (e.g. deleted in another window or after Start fresh). */
+/**
+ * Keeps route valid when sessions disappear (e.g. deleted in another window or after Start fresh)
+ * and syncs Home <-> Session transitions with browser history so swipe-back returns Home instead
+ * of closing the app.
+ */
 export function createNavigation(store: Store) {
-  const route = signal<Route>(createInitialRoute(store));
+  const initial = createInitialRoute(store);
+  const route = signal<Route>(initial);
   const locationEmpty = signal(false);
 
-  effect(() => {
-    if (store.status.value.kind !== 'ready') {
-      route.value = { screen: 'home' };
-      return;
-    }
-    const sessions = store.state.value.sessions;
-    const current = route.peek();
-    if (current.screen === 'session' && current.sessionId !== null) {
-      const exists = sessions.some((s) => s.id === current.sessionId);
-      if (!exists) route.value = { screen: 'home' };
-    }
-  });
+  // Whether the previous browser history entry is this app's Home screen (false on a fresh smart
+  // launch into an active session, so tapping ← won't call history.back() and exit the app).
+  const initialState = isHistoryState(window.history.state) ? window.history.state : null;
+  let hasHomeBack =
+    initial.screen === 'session' &&
+    initialState?.clogScreen === 'session' &&
+    initialState.hasHomeBack;
+  // True while `history.back()` is in flight (resolves asynchronously via `popstate`).
+  let pendingBack = false;
+
+  function toHistoryState(r: Route, homeBack: boolean): HistoryState {
+    return r.screen === 'home'
+      ? { clogScreen: 'home' }
+      : {
+          clogScreen: 'session',
+          sessionId: r.sessionId,
+          draftStartedAt: r.draftStartedAt,
+          hasHomeBack: homeBack,
+        };
+  }
+
+  function replaceHistory(r: Route, homeBack: boolean) {
+    window.history.replaceState(toHistoryState(r, homeBack), '');
+  }
+
+  function pushSessionHistory(r: Extract<Route, { screen: 'session' }>) {
+    window.history.pushState(toHistoryState(r, true), '');
+    hasHomeBack = true;
+  }
+
+  replaceHistory(initial, hasHomeBack);
 
   function goHome() {
     route.value = { screen: 'home' };
     locationEmpty.value = false;
+    if (hasHomeBack) {
+      hasHomeBack = false;
+      pendingBack = true;
+      window.history.back();
+    } else if (!pendingBack) {
+      replaceHistory({ screen: 'home' }, false);
+    }
+  }
+
+  function enterSession(next: Extract<Route, { screen: 'session' }>) {
+    const wasSession = route.peek().screen === 'session';
+    route.value = next;
+    if (pendingBack) return; // popstate from the in-flight back() will push this route
+    if (wasSession) {
+      replaceHistory(next, hasHomeBack);
+    } else {
+      pushSessionHistory(next);
+    }
+  }
+
+  function promoteDraft(sessionId: string) {
+    const current = route.peek();
+    if (current.screen !== 'session' || current.sessionId !== null) return;
+    const next: Extract<Route, { screen: 'session' }> = {
+      screen: 'session',
+      sessionId,
+      startExpanded: true,
+      draftStartedAt: current.draftStartedAt,
+    };
+    route.value = next;
+    if (!pendingBack) replaceHistory(next, hasHomeBack);
   }
 
   function openSession(sessionId: string) {
     const sess = store.state.peek().sessions.find((s) => s.id === sessionId);
     if (!sess) return;
-    route.value = {
+    enterSession({
       screen: 'session',
       sessionId: sess.id,
       startExpanded: false,
       draftStartedAt: sess.startedAt,
-    };
+    });
   }
 
   function openNewSession() {
@@ -84,23 +155,85 @@ export function createNavigation(store: Store) {
     if (latest?.location) {
       const res = store.addSession({ location: latest.location, startedAt: nowIso });
       if (!reported(res, "Couldn't create the session") || !res.ok) return;
-      route.value = {
+      enterSession({
         screen: 'session',
         sessionId: res.id,
         startExpanded: true,
         draftStartedAt: nowIso,
-      };
+      });
     } else {
-      route.value = {
+      enterSession({
         screen: 'session',
         sessionId: null,
         startExpanded: true,
         draftStartedAt: nowIso,
-      };
+      });
     }
   }
 
-  return { route, locationEmpty, goHome, openSession, openNewSession };
+  function onPopState(event: PopStateEvent) {
+    if (pendingBack) {
+      pendingBack = false;
+      const current = route.peek();
+      if (current.screen === 'session') {
+        pushSessionHistory(current);
+      }
+      return;
+    }
+
+    const state = isHistoryState(event.state) ? event.state : null;
+    if (state?.clogScreen === 'session' && store.status.peek().kind === 'ready') {
+      const sess =
+        state.sessionId !== null
+          ? store.state.peek().sessions.find((s) => s.id === state.sessionId)
+          : undefined;
+      if (sess) {
+        route.value = {
+          screen: 'session',
+          sessionId: sess.id,
+          startExpanded: false,
+          draftStartedAt: sess.startedAt,
+        };
+        hasHomeBack = state.hasHomeBack;
+        return;
+      }
+      // Forward navigation landed on a deleted or unsaved-draft session: bounce back to Home.
+      if (state.hasHomeBack) {
+        route.value = { screen: 'home' };
+        locationEmpty.value = false;
+        hasHomeBack = false;
+        pendingBack = true;
+        window.history.back();
+        return;
+      }
+    }
+
+    route.value = { screen: 'home' };
+    locationEmpty.value = false;
+    hasHomeBack = false;
+  }
+
+  const stopSync = effect(() => {
+    if (store.status.value.kind !== 'ready') {
+      goHome();
+      return;
+    }
+    const sessions = store.state.value.sessions;
+    const current = route.peek();
+    if (current.screen === 'session' && current.sessionId !== null) {
+      const exists = sessions.some((s) => s.id === current.sessionId);
+      if (!exists) goHome();
+    }
+  });
+
+  window.addEventListener('popstate', onPopState);
+
+  function dispose() {
+    stopSync();
+    window.removeEventListener('popstate', onPopState);
+  }
+
+  return { route, locationEmpty, goHome, openSession, openNewSession, promoteDraft, dispose };
 }
 
 /**
@@ -168,14 +301,7 @@ export function App({ views, updates }: { views: Views | null; updates: Updates 
               sessionId={route.sessionId}
               draftStartedAt={route.draftStartedAt}
               startExpanded={route.startExpanded}
-              onDraftCreated={(id) => {
-                app.route.value = {
-                  screen: 'session',
-                  sessionId: id,
-                  startExpanded: true,
-                  draftStartedAt: route.draftStartedAt,
-                };
-              }}
+              onDraftCreated={app.promoteDraft}
               onLocationEmptyChange={(empty) => {
                 app.locationEmpty.value = empty;
               }}

@@ -100,6 +100,40 @@ test('imports a backup: Home shows period graph & newest-first sessions, mixed s
   await expect(page.locator('.activity-badge')).toHaveCount(0);
 });
 
+test('browser back (swipe back) returns from Session to Home instead of leaving the app', async ({
+  page,
+}) => {
+  await page.goto('');
+  await importBackup(page);
+  const homeUrl = page.url();
+
+  // Home -> existing session -> browser back returns to Home
+  await page.locator('.session-row').first().click();
+  await expect(page.locator('#sessionScreen')).toBeVisible();
+  await page.goBack();
+  expect(page.url()).toBe(homeUrl);
+  await expect(page.locator('#homeScreen')).toBeVisible();
+  await expect(page.locator('#sessionScreen')).toBeHidden();
+
+  // Home -> new session -> browser back returns to Home
+  await page.locator('#newSessionBtn').click();
+  await expect(page.locator('#sessionScreen')).toBeVisible();
+  await page.goBack();
+  expect(page.url()).toBe(homeUrl);
+  await expect(page.locator('#homeScreen')).toBeVisible();
+
+  // Home -> session -> in-app Back pops the session entry from history
+  await page.locator('.session-row').first().click();
+  await expect(page.locator('#sessionScreen')).toBeVisible();
+  await page.locator('#backToHomeBtn').click();
+  await expect(page.locator('#homeScreen')).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => window.history.state))
+    .toEqual({
+      clogScreen: 'home',
+    });
+});
+
 test('layout on a phone: sheet at the top, one-line chip rows that scroll', async ({ page }) => {
   await page.goto('');
   await importBackup(page);

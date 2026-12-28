@@ -66,11 +66,24 @@ export function session(overrides: Raw = {}): Raw {
 export let alertMock: ReturnType<typeof vi.fn>;
 export let confirmMock: ReturnType<typeof vi.fn>;
 
+let disposeApp: (() => void) | undefined;
+
+/** Lets any in-flight jsdom `history.back()` traversal + queued `popstate` task settle. */
+async function flushHistory() {
+  await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setTimeout(r, 0));
+}
+
 /**
  * Loads the app with saved sessions. `start(undefined)` = nothing saved (a fresh install).
  * `raw` items are written to localStorage as they are.
  */
 export async function start(sessions?: unknown[], raw: Record<string, string> = {}) {
+  disposeApp?.();
+  disposeApp = undefined;
+  await flushHistory();
+  window.history.replaceState(null, '');
+
   document.body.innerHTML = new DOMParser().parseFromString(indexHtml, 'text/html').body.innerHTML;
   // Apply the real stylesheet, so tests can check what is actually visible.
   document.head.innerHTML = `<style>${styleCss}</style>`;
@@ -81,7 +94,8 @@ export async function start(sessions?: unknown[], raw: Record<string, string> = 
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   }
   vi.resetModules();
-  await import('../main');
+  const mod = await import('../main');
+  disposeApp = mod.dispose;
 }
 
 /** Call once at the top of each UI test file: a fixed clock and fresh alert/confirm stand-ins. */
@@ -95,7 +109,10 @@ export function useAppTestSetup() {
     vi.stubGlobal('confirm', confirmMock);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    disposeApp?.();
+    disposeApp = undefined;
+    await flushHistory();
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();

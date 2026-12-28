@@ -205,4 +205,106 @@ describe('Session screen', () => {
     expect($('homeScreen')).not.toBeNull();
     expect($('sessionScreen')).toBeNull();
   });
+
+  it('returns to Home on browser back (swipe back) and closes any open AttemptSheet', async () => {
+    await start([session({ id: 's1', startedAt: '2026-12-26T10:00:00Z', location: 'BW Ost' })]);
+    expect($('homeScreen')).not.toBeNull();
+
+    // Home -> existing session -> open AttemptSheet -> swipe back returns Home and closes sheet
+    q('[data-session-id="s1"]').click();
+    expect($('sessionScreen')).not.toBeNull();
+    $('newAttemptBtn').click();
+    expect($('attemptSheet').classList.contains('active')).toBe(true);
+
+    window.history.back();
+    await vi.waitFor(() => expect($('homeScreen')).not.toBeNull());
+    expect($('sessionScreen')).toBeNull();
+    expect($('attemptSheet').classList.contains('active')).toBe(false);
+    expect(window.history.state).toEqual({ clogScreen: 'home' });
+
+    // Home -> new session -> swipe back returns Home
+    $('newSessionBtn').click();
+    expect($('sessionScreen')).not.toBeNull();
+    window.history.back();
+    await vi.waitFor(() => expect($('homeScreen')).not.toBeNull());
+    expect($('sessionScreen')).toBeNull();
+
+    // Fresh install draft -> promote by typing location -> swipe back returns Home, forward reopens
+    await start(undefined);
+    $('newSessionBtn').click();
+    type('sessionLocationInput', 'Crag');
+    const createdId = storedSessions()[0].id;
+    window.history.back();
+    await vi.waitFor(() => expect($('homeScreen')).not.toBeNull());
+    expect(texts('.session-row-location')).toEqual(['Crag']);
+
+    window.history.forward();
+    await vi.waitFor(() => expect($('sessionScreen')).not.toBeNull());
+    expect(window.history.state).toMatchObject({ clogScreen: 'session', sessionId: createdId });
+  });
+
+  it('keeps browser history in sync across in-app back, rapid re-open, and smart launch', async () => {
+    await start([
+      session({ id: 's1', startedAt: '2026-12-25T10:00:00Z', location: 'Gym A', attempts: [] }),
+      session({ id: 's2', startedAt: '2026-12-26T10:00:00Z', location: 'Gym B', attempts: [] }),
+    ]);
+
+    // Open s1, tap in-app Back, immediately open s2 before popstate settles -> swipe back still goes Home
+    q('[data-session-id="s1"]').click();
+    $('backToHomeBtn').click();
+    q('[data-session-id="s2"]').click();
+    await vi.waitFor(() =>
+      expect(window.history.state).toMatchObject({ clogScreen: 'session', sessionId: 's2' }),
+    );
+    expect($('sessionScreen')).not.toBeNull();
+
+    window.history.back();
+    await vi.waitFor(() => expect($('homeScreen')).not.toBeNull());
+    expect(window.history.state).toEqual({ clogScreen: 'home' });
+
+    // Smart launch into active session: tapping ← does not call history.back() (would close the app)
+    await start([
+      session({
+        id: 's-active',
+        startedAt: '2026-12-27T11:00:00Z',
+        location: 'BW Ost',
+        attempts: [],
+      }),
+    ]);
+    expect($('sessionScreen')).not.toBeNull();
+    const backSpy = vi.spyOn(window.history, 'back');
+    $('backToHomeBtn').click();
+    expect($('homeScreen')).not.toBeNull();
+    expect(backSpy).not.toHaveBeenCalled();
+    backSpy.mockRestore();
+
+    // After returning to Home from smart launch, opening a session and swiping back returns Home
+    q('[data-session-id="s-active"]').click();
+    expect($('sessionScreen')).not.toBeNull();
+    window.history.back();
+    await vi.waitFor(() => expect($('homeScreen')).not.toBeNull());
+  });
+
+  it('bounces back to Home if browser forward navigates to a deleted session', async () => {
+    await start([session({ id: 's1', startedAt: '2026-12-26T10:00:00Z', attempts: [] })]);
+    q('[data-session-id="s1"]').click();
+    $('sessionDetailsHeader').click();
+    $('deleteSessionBtn').click();
+    $('deleteSessionBtn').click();
+    await vi.waitFor(() => expect(window.history.state).toEqual({ clogScreen: 'home' }));
+    expect($('homeScreen')).not.toBeNull();
+
+    let pops = 0;
+    const onPop = () => pops++;
+    window.addEventListener('popstate', onPop);
+    try {
+      window.history.forward();
+      await vi.waitFor(() => expect(pops).toBe(2));
+    } finally {
+      window.removeEventListener('popstate', onPop);
+    }
+    expect(window.history.state).toEqual({ clogScreen: 'home' });
+    expect($('homeScreen')).not.toBeNull();
+    expect($('sessionScreen')).toBeNull();
+  });
 });

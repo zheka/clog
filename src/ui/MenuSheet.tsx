@@ -28,7 +28,7 @@ const plural = (n: number, word: string) => (n === 1 ? word : `${word}s`);
 export function createMenuSheet(store: Store, updates: Updates, onImported?: () => void) {
   const open = signal(false);
   // The problem screen replaces the app: the menu must not come back after starting fresh.
-  effect(() => {
+  const stop = effect(() => {
     if (store.status.value.kind !== 'ready') open.value = false;
   });
 
@@ -146,7 +146,12 @@ export function createMenuSheet(store: Store, updates: Updates, onImported?: () 
     );
   }
 
-  return { open: () => (open.value = true), MenuSheet };
+  return {
+    open: () => (open.value = true),
+    close: () => (open.value = false),
+    dispose: stop,
+    MenuSheet,
+  };
 }
 
 /** Read when the menu opens. Past the warning size it turns red and says so. */

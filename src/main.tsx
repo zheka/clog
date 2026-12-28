@@ -1,3 +1,4 @@
+import { effect } from '@preact/signals';
 import { render } from 'preact';
 import { browserStorage, STORAGE_KEY } from './data/storage';
 import { requestPersistentStorage, setupUpdates } from './pwa';
@@ -8,28 +9,47 @@ import { AttemptSheet } from './ui/AttemptSheet';
 import { reported } from './ui/dom';
 import { createMenuSheet } from './ui/MenuSheet';
 
+const ac = new AbortController();
+const { signal: abortSignal } = ac;
+
 // iPhone (Safari/WebKit) applies :active styles, the tap feedback on chips and buttons, only
 // when the page listens for touches; Android Chrome always does.
-document.addEventListener('touchstart', () => {}, { passive: true });
+document.addEventListener('touchstart', () => {}, { passive: true, signal: abortSignal });
 
 // Offline support and updates work even when the saved data can't be used.
 const updates = setupUpdates();
 requestPersistentStorage();
 
+const cleanups: (() => void)[] = [];
+
 function createViews(store: Store): Views {
   // Show what another window of the app (the installed app, a browser tab) saved: when it saves
   // while this one is open, and when this one comes back to the front (a window in the
   // background may not hear of saves). Data this window can't read shows the problem screen.
-  window.addEventListener('storage', (e) => {
-    if (e.key === null || e.key === STORAGE_KEY) store.refresh();
-  });
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') store.refresh();
-  });
+  window.addEventListener(
+    'storage',
+    (e) => {
+      if (e.key === null || e.key === STORAGE_KEY) store.refresh();
+    },
+    { signal: abortSignal },
+  );
+  document.addEventListener(
+    'visibilitychange',
+    () => {
+      if (document.visibilityState === 'visible') store.refresh();
+    },
+    { signal: abortSignal },
+  );
 
   const nav = createNavigation(store);
   const form = createAttemptForm(store);
   const menu = createMenuSheet(store, updates, nav.goHome);
+  const stopCloseSheets = effect(() => {
+    const screen = nav.route.value.screen;
+    if (screen !== 'session') form.close();
+    if (screen !== 'home') menu.close();
+  });
+  cleanups.push(nav.dispose, menu.dispose, stopCloseSheets);
 
   return {
     store,
@@ -40,6 +60,7 @@ function createViews(store: Store): Views {
     openMenu: menu.open,
     openNewSession: nav.openNewSession,
     openSession: nav.openSession,
+    promoteDraft: nav.promoteDraft,
     goHome: nav.goHome,
     openNewAttempt: () => {
       const current = nav.route.peek();
@@ -60,4 +81,12 @@ try {
   reported(storageFailure(err), "Can't read the saved data, so the app can't start");
 }
 
-render(<App views={views} updates={updates} />, document.getElementById('app')!);
+const root = document.getElementById('app')!;
+render(<App views={views} updates={updates} />, root);
+
+/** Tears down listeners, effects, and the mounted tree (used between UI tests). */
+export function dispose() {
+  ac.abort();
+  for (const fn of cleanups.splice(0)) fn();
+  render(null, root);
+}
