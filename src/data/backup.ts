@@ -200,7 +200,7 @@ export function validateBackup(data: unknown, cfg: AppConfig = config): string[]
 
       for (const [key, value] of Object.entries(a)) {
         if (FIXED_KEY_SET.has(key)) continue;
-        if (!(key in cfg.fields)) {
+        if (!Object.hasOwn(cfg.fields, key)) {
           problems.push(`${aLabel}: unknown field "${key}"`);
         } else if (typeof value !== 'string') {
           problems.push(`${aLabel}: ${key} must be text (got ${JSON.stringify(value)})`);

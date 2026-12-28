@@ -108,7 +108,8 @@ export function validateConfig(cfg: AppConfig): string[] {
     names.add(activity.name);
     const seenFields = new Set<string>();
     for (const field of activity.fields) {
-      if (!(field in cfg.fields)) problems.push(`${label}: field "${field}" is not defined`);
+      if (!Object.hasOwn(cfg.fields, field))
+        problems.push(`${label}: field "${field}" is not defined`);
       if (seenFields.has(field)) problems.push(`${label}: field "${field}" listed twice`);
       seenFields.add(field);
     }

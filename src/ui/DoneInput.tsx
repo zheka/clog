@@ -1,8 +1,11 @@
+import type { RefObject } from 'preact';
+
 interface Props {
   id: string;
   class?: string;
   placeholder: string;
   value: string;
+  inputRef?: RefObject<HTMLInputElement | null>;
   onInput: (text: string) => void;
 }
 
@@ -10,6 +13,7 @@ interface Props {
 export function DoneInput(props: Props) {
   return (
     <input
+      ref={props.inputRef}
       type="text"
       enterKeyHint="done"
       id={props.id}

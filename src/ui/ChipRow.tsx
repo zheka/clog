@@ -19,11 +19,22 @@ export function ChipRow(props: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [fades, setFades] = useState<ScrollFades>({ left: false, right: false });
   const itemsKey = props.items.join('\n');
+  const updateFades = (row: HTMLElement) => {
+    const next = scrollFades(row);
+    setFades((prev) => (prev.left === next.left && prev.right === next.right ? prev : next));
+  };
   useLayoutEffect(() => {
     const row = ref.current!;
     row.scrollLeft = 0;
-    setFades(scrollFades(row));
+    updateFades(row);
   }, [itemsKey]);
+  useLayoutEffect(() => {
+    const row = ref.current;
+    if (!row || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => updateFades(row));
+    ro.observe(row);
+    return () => ro.disconnect();
+  }, []);
   const fadeClass = `${fades.left ? ' scroll-fade-left' : ''}${fades.right ? ' scroll-fade-right' : ''}`;
   return (
     <div
@@ -31,7 +42,7 @@ export function ChipRow(props: Props) {
       id={props.id}
       class={props.class + fadeClass}
       aria-disabled={props['aria-disabled']}
-      onScroll={(e) => setFades(scrollFades(e.currentTarget))}
+      onScroll={(e) => updateFades(e.currentTarget)}
     >
       {props.children}
     </div>

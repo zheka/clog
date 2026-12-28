@@ -5,10 +5,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const registerSW = vi.fn();
 vi.mock('virtual:pwa-register', () => ({ registerSW }));
 
+interface FakeWorker extends EventTarget {
+  state: ServiceWorkerState;
+}
+
 /** A stand-in for the service worker registration: just what pwa.ts uses. */
 interface FakeRegistration {
   update: () => Promise<unknown>;
+  installing?: FakeWorker | null;
   waiting?: unknown;
+}
+
+function makeWorker(state: ServiceWorkerState = 'installing'): FakeWorker {
+  const target = new EventTarget();
+  return Object.assign(target, { state });
 }
 
 /** Loads pwa.ts as in a production build, with `reg` as the service worker registration. */
@@ -112,5 +122,81 @@ describe('updates', () => {
     const { updates } = await setup({ update: vi.fn(async () => Promise.reject(new Error('x'))) });
     await updates.check();
     expect(updates.status.value).toBe('offline');
+  });
+
+  it('waits for an installing service worker to finish before applying on update()', async () => {
+    const worker = makeWorker('installing');
+    const reg: FakeRegistration = {
+      update: vi.fn(async () => {
+        reg.installing = worker;
+      }),
+      waiting: null,
+    };
+    const reload = vi.fn();
+    const { updates, updateSW } = await setup(reg, reload);
+
+    const pending = updates.update();
+    await vi.waitFor(() => expect(reg.update).toHaveBeenCalledTimes(1));
+    expect(updates.status.value).toBe('checking');
+    expect(reload).not.toHaveBeenCalled();
+
+    worker.state = 'installed';
+    reg.installing = null;
+    reg.waiting = worker;
+    worker.dispatchEvent(new Event('statechange'));
+    await pending;
+
+    expect(updates.status.value).toBe('ready');
+    expect(updateSW).toHaveBeenCalledWith(true);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('reports offline and does not reload if an installing worker becomes redundant', async () => {
+    const worker = makeWorker('installing');
+    const reg: FakeRegistration = {
+      update: vi.fn(async () => {
+        reg.installing = worker;
+      }),
+      waiting: null,
+    };
+    const reload = vi.fn();
+    const { updates } = await setup(reg, reload);
+
+    const pending = updates.update();
+    await vi.waitFor(() => expect(reg.update).toHaveBeenCalledTimes(1));
+    worker.state = 'redundant';
+    reg.installing = null;
+    worker.dispatchEvent(new Event('statechange'));
+    await pending;
+
+    expect(updates.status.value).toBe('offline');
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('waits for initial SW registration before running update()', async () => {
+    vi.stubEnv('PROD', true);
+    Object.defineProperty(navigator, 'serviceWorker', { value: {}, configurable: true });
+    let onRegistered: ((url: string, reg: ServiceWorkerRegistration) => void) | undefined;
+    registerSW.mockImplementation((options) => {
+      onRegistered = options.onRegisteredSW;
+      return vi.fn();
+    });
+    vi.resetModules();
+    const { setupUpdates } = await import('./pwa');
+    const reload = vi.fn();
+    const updates = setupUpdates(reload);
+
+    const pending = updates.update();
+    await vi.waitFor(() => expect(onRegistered).toBeDefined());
+    expect(reload).not.toHaveBeenCalled();
+
+    const offlineReg: FakeRegistration = {
+      update: vi.fn(async () => Promise.reject(new Error('offline'))),
+    };
+    onRegistered!('/sw.js', offlineReg as unknown as ServiceWorkerRegistration);
+    await pending;
+
+    expect(updates.status.value).toBe('offline');
+    expect(reload).not.toHaveBeenCalled();
   });
 });

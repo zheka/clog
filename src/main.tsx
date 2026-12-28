@@ -1,5 +1,5 @@
 import { render } from 'preact';
-import { browserStorage } from './data/storage';
+import { browserStorage, STORAGE_KEY } from './data/storage';
 import { requestPersistentStorage, setupUpdates } from './pwa';
 import { createStore, storageFailure, type Store } from './store';
 import { App, createNavigation, type Views } from './ui/App';
@@ -20,7 +20,9 @@ function createViews(store: Store): Views {
   // Show what another window of the app (the installed app, a browser tab) saved: when it saves
   // while this one is open, and when this one comes back to the front (a window in the
   // background may not hear of saves). Data this window can't read shows the problem screen.
-  window.addEventListener('storage', () => store.refresh());
+  window.addEventListener('storage', (e) => {
+    if (e.key === null || e.key === STORAGE_KEY) store.refresh();
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') store.refresh();
   });

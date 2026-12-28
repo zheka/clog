@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import { AFTER_LABELS, formatDay } from '../core/sessions';
 import {
   buildGradeBaseline,
@@ -22,6 +22,7 @@ interface Props {
  */
 export function HomeScreen({ sessions, onOpenSession }: Props) {
   const [range, setRange] = useState<PeriodRange>('4w');
+  const baseline = useMemo(() => buildGradeBaseline(sessions), [sessions]);
 
   if (sessions.length === 0) {
     return (
@@ -35,13 +36,13 @@ export function HomeScreen({ sessions, onOpenSession }: Props) {
     );
   }
 
-  const baseline = buildGradeBaseline(sessions);
   const newestFirst = [...sessions].reverse();
 
   return (
     <div id="homeScreen" class="home-screen">
       <PeriodGraph
         sessions={sessions}
+        baseline={baseline}
         range={range}
         onRangeChange={setRange}
         onSelectSession={onOpenSession}
@@ -81,15 +82,8 @@ function SessionRow({
     metaParts.push(`${stats.difficultyPct}% max`);
   }
 
-  const unfinished = session.after === undefined;
-
   return (
-    <button
-      type="button"
-      class={unfinished ? 'session-row unfinished' : 'session-row'}
-      data-session-id={session.id}
-      onClick={onOpen}
-    >
+    <button type="button" class="session-row" data-session-id={session.id} onClick={onOpen}>
       <div class="session-row-top">
         <div class="session-row-title">
           <span class="session-row-date">{formatDay(session.startedAt)}</span>

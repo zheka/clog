@@ -52,9 +52,10 @@ export function createNavigation(store: Store) {
       route.value = { screen: 'home' };
       return;
     }
+    const sessions = store.state.value.sessions;
     const current = route.peek();
     if (current.screen === 'session' && current.sessionId !== null) {
-      const exists = store.state.value.sessions.some((s) => s.id === current.sessionId);
+      const exists = sessions.some((s) => s.id === current.sessionId);
       if (!exists) route.value = { screen: 'home' };
     }
   });
@@ -76,6 +77,7 @@ export function createNavigation(store: Store) {
   }
 
   function openNewSession() {
+    if (!reported(store.refresh(), "Couldn't create the session")) return;
     const sessions = store.state.peek().sessions;
     const latest = sessions.length > 0 ? sessions[sessions.length - 1] : null;
     const nowIso = new Date().toISOString();

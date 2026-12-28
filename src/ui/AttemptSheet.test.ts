@@ -202,4 +202,23 @@ describe('AttemptSheet', () => {
     );
     expect($('attemptSheet').classList.contains('active')).toBe(false);
   });
+
+  it('closes automatically if another window deletes the current session while the sheet is open', async () => {
+    await start([
+      session({
+        id: 's1',
+        startedAt: '2026-12-27T11:00:00Z',
+        attempts: [],
+      }),
+    ]);
+
+    $('newAttemptBtn').click();
+    expect($('attemptSheet').classList.contains('active')).toBe(true);
+
+    localStorage.setItem('clog', JSON.stringify({ version: 'clog 0.2.0', sessions: [] }));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'clog' }));
+
+    expect($('homeScreen')).not.toBeNull();
+    expect($('attemptSheet').classList.contains('active')).toBe(false);
+  });
 });

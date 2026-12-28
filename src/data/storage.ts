@@ -3,7 +3,7 @@ import type { Session } from '../core/types';
 import { isNewerVersion, validateBackup, VERSION_TAG } from './backup';
 
 /** All app data lives under one key, shaped like a backup (without `exportedAt`). */
-const STORAGE_KEY = 'clog';
+export const STORAGE_KEY = 'clog';
 /** Saved data past this size (in characters) gets a warning in the menu. */
 export const SIZE_WARNING_CHARS = 1_000_000;
 
@@ -21,9 +21,13 @@ export const browserStorage: SavedText = {
   remove: () => localStorage.removeItem(STORAGE_KEY),
 };
 
-/** Size of the saved data, in characters (what `localStorage` counts). */
-export function savedSize(): number {
-  return localStorage.getItem(STORAGE_KEY)?.length ?? 0;
+/** Size of the saved data, in characters (what `localStorage` counts), or `null` if unreadable. */
+export function savedSize(): number | null {
+  try {
+    return localStorage.getItem(STORAGE_KEY)?.length ?? 0;
+  } catch {
+    return null;
+  }
 }
 
 export type ParseResult =

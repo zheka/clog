@@ -152,6 +152,7 @@ export function createMenuSheet(store: Store, updates: Updates, onImported?: () 
 /** Read when the menu opens. Past the warning size it turns red and says so. */
 function SavedSize() {
   const size = savedSize();
+  if (size === null) return null;
   const over = size > SIZE_WARNING_CHARS;
   return (
     <p id="savedSize" class={over ? 'menu-saved-size over' : 'menu-saved-size'}>

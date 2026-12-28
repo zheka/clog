@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { config, findActivity, outcomeCategory } from '../config';
 import { getField } from '../core/attempt';
 import { AFTER_LABELS, BEFORE_LABELS, formatDay, formatTime } from '../core/sessions';
@@ -52,6 +52,7 @@ export function SessionScreen({
   const [locationText, setLocationText] = useState(session?.location ?? '');
   const [typedLocation, setTypedLocation] = useState(false);
   const [expanded, setExpanded] = useState(startExpanded || !cleanText(session?.location ?? ''));
+  const locationInputRef = useRef<HTMLInputElement>(null);
 
   // Sync local location input when switching to a different session or when another window edits it.
   const storedLocation = session?.location ?? '';
@@ -87,11 +88,17 @@ export function SessionScreen({
   const after = session ? session.after : draftAfter;
   const attempts = session?.attempts ?? [];
 
+  function revertLocation() {
+    setLocationText(storedLocation);
+    setTypedLocation(false);
+    if (locationInputRef.current) locationInputRef.current.value = storedLocation;
+  }
+
   function saveLocation(raw: string, byTyping: boolean) {
-    setLocationText(raw);
-    setTypedLocation(byTyping);
     const cleaned = cleanText(raw);
     if (!cleaned) {
+      setLocationText(raw);
+      setTypedLocation(byTyping);
       setExpanded(true);
       return;
     }
@@ -102,14 +109,24 @@ export function SessionScreen({
         before: draftBefore,
         after: draftAfter,
       });
-      if (reported(res, "Couldn't create the session") && res.ok) {
-        onDraftCreated(res.id);
+      if (!reported(res, "Couldn't create the session") || !res.ok) {
+        revertLocation();
+        return;
       }
+      setLocationText(raw);
+      setTypedLocation(byTyping);
+      onDraftCreated(res.id);
     } else if (cleaned !== storedLocation) {
-      reported(
-        store.updateSession(sessionId, { location: cleaned }),
-        "Couldn't update the session",
-      );
+      const res = store.updateSession(sessionId, { location: cleaned });
+      if (!reported(res, "Couldn't update the session")) {
+        revertLocation();
+        return;
+      }
+      setLocationText(raw);
+      setTypedLocation(byTyping);
+    } else {
+      setLocationText(raw);
+      setTypedLocation(byTyping);
     }
   }
 
@@ -147,8 +164,11 @@ export function SessionScreen({
 
   const query = typedLocation ? locationText : '';
   const locationChips = suggestLocations(sessions, query, config.maxChips);
-  const baseline = session ? buildGradeBaseline(sessions) : undefined;
-  const stats = session ? computeSessionStats(session, baseline) : null;
+  const baseline = useMemo(() => buildGradeBaseline(sessions), [sessions]);
+  const stats = useMemo(
+    () => (session ? computeSessionStats(session, baseline) : null),
+    [session, baseline],
+  );
   const isMixed = (stats?.activities.length ?? 0) > 1;
 
   const summaryParts = [cleanText(locationText) || 'New session', formatDay(startedAt)];
@@ -186,6 +206,7 @@ export function SessionScreen({
               class="required-input"
               placeholder="add location"
               value={locationText}
+              inputRef={locationInputRef}
               onInput={(text) => saveLocation(text, true)}
             />
             <ChipRow id="sessionLocationChips" class="chips-container" items={locationChips}>

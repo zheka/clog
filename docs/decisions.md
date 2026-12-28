@@ -235,7 +235,6 @@ saved while the edit was lost.
 **Rejected:** keeping the edit sheet open after `gone` (it can't save anywhere) or offering to
 save it as a new attempt (rare; not worth the UI).
 
-
 ## 2026-12-27 · Schema `0.2.0`: sessions with nested attempts, fixed outcomes, "what was hard"
 
 Reviewing two months of real data (312 attempts, 17 sessions) showed that logging 19 custom
@@ -280,7 +279,6 @@ context.
   objective and sufficient).
 - Global median comparisons for session duration/intensity (skewed by whatever training block
   preceded the current session).
-
 
 ## 2026-12-27 · Two-screen UI (`Home` and `Session`)
 

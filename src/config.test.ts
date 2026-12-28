@@ -76,6 +76,11 @@ describe('validateConfig', () => {
     ).toEqual(['activity "boulder": field "angle" is not defined']);
     expect(
       problems({
+        activities: [{ name: 'boulder', fields: ['toString'], outcomes: ['flash'] }],
+      }),
+    ).toEqual(['activity "boulder": field "toString" is not defined']);
+    expect(
+      problems({
         activities: [{ name: 'boulder', fields: ['grade', 'grade'], outcomes: ['flash'] }],
       }),
     ).toEqual(['activity "boulder": field "grade" listed twice']);

@@ -49,9 +49,7 @@ const YDS_SUB: Record<string, number> = {
   d: 0.75,
 };
 
-/** Parses common climbing grade strings onto a numeric scale where 1.0 ≈ one full grade step. */
-export function parseGradeValue(raw: string): ParsedGrade | null {
-  const s = raw.trim();
+function parseSingleGrade(s: string): ParsedGrade | null {
   let m = V_GRADE.exec(s);
   if (m) {
     const sign = m[2] === '+' ? 0.3 : m[2] === '-' ? -0.3 : 0;
@@ -76,6 +74,24 @@ export function parseGradeValue(raw: string): ParsedGrade | null {
   return null;
 }
 
+/**
+ * Parses common climbing grade strings (including same-family slash split grades like `7/7+`,
+ * `6+/7-`, `v4/v5`) onto a numeric scale where 1.0 ≈ one full grade step.
+ */
+export function parseGradeValue(raw: string): ParsedGrade | null {
+  const s = raw.trim();
+  const slash = s.indexOf('/');
+  if (slash !== -1) {
+    const left = parseSingleGrade(s.slice(0, slash).trim());
+    const right = parseSingleGrade(s.slice(slash + 1).trim());
+    if (left && right && left.family === right.family) {
+      return { family: left.family, value: (left.value + right.value) / 2 };
+    }
+    return null;
+  }
+  return parseSingleGrade(s);
+}
+
 const GRADE_PARTS = /^([a-zA-Z]*)(\d+)(.*)$/;
 const SUFFIX_ORDER: Record<string, number> = {
   '-': -1,
@@ -89,8 +105,13 @@ const SUFFIX_ORDER: Record<string, number> = {
   'c+': 31,
 };
 
-/** Natural grade comparator handling numeric, UIAA (`6-`/`6`/`6+`), French (`6a`/`6a+`), V-grades. */
+/** Natural grade comparator handling numeric, UIAA (`6-`/`6`/`6+`), French (`6a`/`6a+`), V-grades, YDS. */
 export function compareGrades(a: string, b: string): number {
+  const pa = parseGradeValue(a);
+  const pb = parseGradeValue(b);
+  if (pa && pb && pa.family === pb.family && pa.value !== pb.value) {
+    return pa.value - pb.value;
+  }
   const ma = GRADE_PARTS.exec(a.trim());
   const mb = GRADE_PARTS.exec(b.trim());
   if (ma && mb && ma[1].toLowerCase() === mb[1].toLowerCase()) {
@@ -170,29 +191,55 @@ export function buildGradeBaseline(
     }
   }
 
+  const dominantFamily = (grades: readonly string[]): ParsedGrade['family'] | null => {
+    const counts = new Map<ParsedGrade['family'], number>();
+    for (const g of grades) {
+      const p = parseGradeValue(g);
+      if (p) counts.set(p.family, (counts.get(p.family) ?? 0) + 1);
+    }
+    let best: ParsedGrade['family'] | null = null;
+    let bestCount = 0;
+    for (const [fam, count] of counts) {
+      if (count > bestCount) {
+        best = fam;
+        bestCount = count;
+      }
+    }
+    return best;
+  };
+
   const scales = new Map<string, ScaleBaseline>();
   for (const [key, b] of buckets.entries()) {
     const ordered = [...b.allGrades].sort(compareGrades);
     const ranks = new Map(ordered.map((g, idx) => [g, idx]));
-    const parsedAll = ordered.map((g) => parseGradeValue(g));
-    const firstFamily = parsedAll[0]?.family ?? null;
-    const uniformFamily =
-      firstFamily !== null && parsedAll.every((p) => p !== null && p.family === firstFamily)
-        ? firstFamily
-        : null;
 
     const pool =
       b.recentSent.length > 0 ? b.recentSent : b.allSent.length > 0 ? b.allSent : b.allAttempted;
 
+    const family = dominantFamily(pool) ?? dominantFamily(b.allAttempted);
+
     let maxRank = 0;
     let maxValue = 0;
-    if (uniformFamily !== null) {
-      maxValue = Math.max(...pool.map((g) => parseGradeValue(g)!.value));
+    if (family !== null) {
+      const inFamily = (grades: readonly string[]) =>
+        grades
+          .map((g) => parseGradeValue(g))
+          .filter((p): p is ParsedGrade => p !== null && p.family === family);
+      const anchor = inFamily(pool);
+      const source = anchor.length > 0 ? anchor : inFamily(b.allAttempted);
+      maxValue = source[0].value;
+      for (let i = 1; i < source.length; i++) {
+        if (source[i].value > maxValue) maxValue = source[i].value;
+      }
     } else {
-      maxRank = Math.max(...pool.map((g) => ranks.get(g) ?? 0));
+      maxRank = ranks.get(pool[0]) ?? 0;
+      for (let i = 1; i < pool.length; i++) {
+        const r = ranks.get(pool[i]) ?? 0;
+        if (r > maxRank) maxRank = r;
+      }
     }
 
-    scales.set(key, { family: uniformFamily, maxValue, ranks, maxRank });
+    scales.set(key, { family, maxValue, ranks, maxRank });
   }
 
   const base: GradeBaseline = { scales, recentMedianLoad: null };
@@ -224,6 +271,7 @@ function gradeDelta(attempt: Attempt, location: string, baseline: GradeBaseline)
   if (scale.family !== null) {
     const parsed = parseGradeValue(grade);
     if (parsed && parsed.family === scale.family) return parsed.value - scale.maxValue;
+    return 0;
   }
   const rank = scale.ranks.get(grade);
   return rank !== undefined ? rank - scale.maxRank : 0;
@@ -491,8 +539,9 @@ export function computePeriodTimeline(
   range: PeriodRange,
   now = new Date(),
   cfg: AppConfig = config,
+  precomputedBaseline?: GradeBaseline,
 ): PeriodTimeline {
-  const baseline = buildGradeBaseline(sessions, now, cfg);
+  const baseline = precomputedBaseline ?? buildGradeBaseline(sessions, now, cfg);
   const nonEmpty = sessions
     .filter((s) => s.attempts.length > 0)
     .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));

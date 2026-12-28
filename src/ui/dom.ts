@@ -27,7 +27,8 @@ export function downloadFile(fileName: string, content: string, mimeType: string
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  // Defer revocation: WebKit / iOS Safari fetches the blob URL asynchronously after click().
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** Which sides of a sideways-scrolling row have more content to swipe to. */

@@ -1,6 +1,7 @@
 import {
   computePeriodTimeline,
   PERIOD_RANGES,
+  type GradeBaseline,
   type PeriodRange,
   type TimelinePoint,
 } from '../core/stats';
@@ -8,6 +9,7 @@ import type { Session } from '../core/types';
 
 interface Props {
   sessions: readonly Session[];
+  baseline?: GradeBaseline;
   range: PeriodRange;
   onRangeChange: (range: PeriodRange) => void;
   onSelectSession: (sessionId: string) => void;
@@ -58,8 +60,8 @@ function lineSegments(points: readonly TimelinePoint[]): TimelinePoint[][] {
  * Periodization graph card: aligned Difficulty (`% max`) line track and Load bar track over
  * real calendar time, with `[4w][8w][all]` window selector, recent Load baseline, and top tags.
  */
-export function PeriodGraph({ sessions, range, onRangeChange, onSelectSession }: Props) {
-  const timeline = computePeriodTimeline(sessions, range);
+export function PeriodGraph({ sessions, baseline, range, onRangeChange, onSelectSession }: Props) {
+  const timeline = computePeriodTimeline(sessions, range, new Date(), undefined, baseline);
   const { points, maxLoad, maxDifficultyPct, recentMedianLoad, ticks, tags } = timeline;
 
   const xPos = (frac: number) => PAD_L + frac * PLOT_W;

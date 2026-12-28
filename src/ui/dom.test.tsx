@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { render } from 'preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { scrollFades } from './dom';
+import { ChipRow } from './ChipRow';
+import { downloadFile, scrollFades } from './dom';
 import { TwoTapButton } from './TwoTapButton';
 
 describe('TwoTapButton', () => {
@@ -71,5 +72,59 @@ describe('scrollFades', () => {
 
   it('reports none when everything fits', () => {
     expect(scrollFades(row(200, 300))).toEqual({ left: false, right: false });
+  });
+});
+
+describe('downloadFile', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('defers revoking the blob URL so WebKit can finish initiating the download', () => {
+    vi.useFakeTimers();
+    URL.createObjectURL = vi.fn(() => 'blob:deferred');
+    const revoke = vi.fn();
+    URL.revokeObjectURL = revoke;
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    downloadFile('backup.json', '{}', 'application/json');
+    expect(revoke).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    expect(revoke).toHaveBeenCalledWith('blob:deferred');
+  });
+});
+
+describe('ChipRow', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('recomputes scroll fades when resized (e.g. after expanding a collapsed section)', () => {
+    let onResize: ResizeObserverCallback | undefined;
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        onResize = cb;
+      }
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+
+    const root = document.createElement('div');
+    render(
+      <ChipRow id="row" class="chips-container" items={['a', 'b']}>
+        <span>a</span>
+      </ChipRow>,
+      root,
+    );
+    const el = root.querySelector<HTMLDivElement>('#row')!;
+    expect(el.classList.contains('scroll-fade-right')).toBe(false);
+
+    Object.defineProperty(el, 'scrollWidth', { value: 600, configurable: true });
+    Object.defineProperty(el, 'clientWidth', { value: 300, configurable: true });
+    onResize!([], {} as ResizeObserver);
+
+    expect(el.classList.contains('scroll-fade-right')).toBe(true);
   });
 });

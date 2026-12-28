@@ -32,39 +32,39 @@ The reference list of every name in the schema. The rest of this document uses t
 
 **Session**
 
-| Name        | Meaning                                                             |
-| ----------- | ------------------------------------------------------------------- |
-| `id`        | random UUID, generated once, never changes                          |
-| `startedAt` | when the session started (ISO timestamp)                            |
-| `location`  | gym or outdoor sector, free text (cleaned, case kept)               |
-| `before`    | optional pre-session rating: `-1` (`weak`), `0` (`ok`), `1` (`strong`) |
+| Name        | Meaning                                                                   |
+| ----------- | ------------------------------------------------------------------------- |
+| `id`        | random UUID, generated once, never changes                                |
+| `startedAt` | when the session started (ISO timestamp)                                  |
+| `location`  | gym or outdoor sector, free text (cleaned, case kept)                     |
+| `before`    | optional pre-session rating: `-1` (`weak`), `0` (`ok`), `1` (`strong`)    |
 | `after`     | optional post-session rating: `-1` (`easy`), `0` (`normal`), `1` (`hard`) |
-| `attempts`  | the session's attempts, oldest first                                |
+| `attempts`  | the session's attempts, oldest first                                      |
 
 **Attempt** (nested inside `session.attempts`)
 
-| Name       | Meaning                                                             |
-| ---------- | ------------------------------------------------------------------- |
-| `id`       | random UUID, generated once, never changes                          |
-| `loggedAt` | when the attempt was **logged**, not when the climb happened        |
-| `activity` | `boulder`, `route` or `kilter` (can mix freely within a session)    |
-| `outcome`  | fixed outcome: `onsight` (routes), `flash`, `send`, `fail`, `working` |
+| Name       | Meaning                                                                  |
+| ---------- | ------------------------------------------------------------------------ |
+| `id`       | random UUID, generated once, never changes                               |
+| `loggedAt` | when the attempt was **logged**, not when the climb happened             |
+| `activity` | `boulder`, `route` or `kilter` (can mix freely within a session)         |
+| `outcome`  | fixed outcome: `onsight` (routes), `flash`, `send`, `fail`, `working`    |
 | `tags`     | optional list of normalised tags, e.g. what felt hard (omitted if empty) |
-| `grade`    | activity field (all activities), free text                          |
-| `angle`    | activity field of `kilter`, free text (e.g. `"40"`)                 |
+| `grade`    | activity field (all activities), free text                               |
+| `angle`    | activity field of `kilter`, free text (e.g. `"40"`)                      |
 
 **Code configuration (`src/config.ts`)**
 
-| Name                  | Meaning                                                          |
-| --------------------- | ---------------------------------------------------------------- |
-| `fields`              | activity fields, each defined once (no properties yet)           |
+| Name                  | Meaning                                                            |
+| --------------------- | ------------------------------------------------------------------ |
+| `fields`              | activity fields, each defined once (no properties yet)             |
 | `outcomes`            | fixed outcomes and their categories (`success`, `failure`, `work`) |
-| `activities`          | the activity list, in tab order                                  |
-| `name`                | activity name                                                    |
-| `fields` (activity)   | the fields this activity uses, in form order                     |
-| `outcomes` (activity) | which fixed outcomes this activity offers, in button order       |
-| `sameSessionHours`    | inactivity window after which an open session auto-closes        |
-| `maxChips`            | most chips in one chip row                                       |
+| `activities`          | the activity list, in tab order                                    |
+| `name`                | activity name                                                      |
+| `fields` (activity)   | the fields this activity uses, in form order                       |
+| `outcomes` (activity) | which fixed outcomes this activity offers, in button order         |
+| `sameSessionHours`    | inactivity window after which an open session auto-closes          |
+| `maxChips`            | most chips in one chip row                                         |
 
 **Elsewhere**
 
@@ -208,10 +208,10 @@ can carry meaning (`6a` vs `6A`).
 **Cleaning** applies to everything the user types: Unicode NFC, trim, and collapse any run of
 whitespace into one space. A value that is empty after cleaning is empty.
 
-| Class      | Examples                                                   | Stored as               | Same when         |
-| ---------- | ---------------------------------------------------------- | ----------------------- | ----------------- |
-| **Names**  | `"what was hard"` tags; activity, outcome and field names  | cleaned + **lowercase** | equal             |
-| **Values** | location, grade, angle, any activity field                 | cleaned, **case kept**  | **exactly** equal |
+| Class      | Examples                                                  | Stored as               | Same when         |
+| ---------- | --------------------------------------------------------- | ----------------------- | ----------------- |
+| **Names**  | `"what was hard"` tags; activity, outcome and field names | cleaned + **lowercase** | equal             |
+| **Values** | location, grade, angle, any activity field                | cleaned, **case kept**  | **exactly** equal |
 
 - `BW Ost` and `bw ost` are **two different locations**. The app never changes the case of a
   value, also not when displaying it. Tapping a chip reuses an existing spelling.
@@ -394,11 +394,11 @@ Used for both the active session and any opened past session.
   64×48px); outcome chips are bold and coloured by category.
 - **Candidates come in pools**, most recent first within each, each distinct value once:
 
-  | Chip row        | Pool 1                   | Pool 2         | Pool 3         |
-  | --------------- | ------------------------ | -------------- | -------------- |
-  | activity fields | same activity + location | same activity  | all activities |
-  | location        | all sessions             | –              | –              |
-  | what was hard   | used with this activity  | used with any  | –              |
+  | Chip row        | Pool 1                   | Pool 2        | Pool 3         |
+  | --------------- | ------------------------ | ------------- | -------------- |
+  | activity fields | same activity + location | same activity | all activities |
+  | location        | all sessions             | –             | –              |
+  | what was hard   | used with this activity  | used with any | –              |
 
 - **Typed text ranks them:** values starting with it, then values containing it, then the rest
   (backfill for activity fields and location; no backfill for `"what was hard"`). A prefilled

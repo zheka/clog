@@ -353,10 +353,6 @@ main {
   border-color: var(--primary);
 }
 
-.session-row.unfinished {
-  border-left: 3px solid var(--primary);
-}
-
 .session-row-top {
   display: flex;
   justify-content: space-between;

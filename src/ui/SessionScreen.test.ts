@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 /** UI tests: Session screen (details, ratings, delete, live stats, attempts list). */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   $,
+  alertMock,
   attempt,
   clickChip,
   q,
@@ -150,5 +151,58 @@ describe('Session screen', () => {
     del.click();
     expect(storedSessions()).toEqual([]);
     expect($('homeScreen')).not.toBeNull();
+  });
+
+  it('reverts location UI cleanly when saving a location change fails', async () => {
+    await start([
+      session({
+        id: 's-old',
+        startedAt: '2026-12-20T10:00:00Z',
+        location: 'Home Wall',
+        attempts: [],
+      }),
+      session({
+        id: 's-cur',
+        startedAt: '2026-12-26T10:00:00Z',
+        location: 'BW Ost',
+        attempts: [],
+      }),
+    ]);
+
+    q('[data-session-id="s-cur"]').click();
+    $('sessionDetailsHeader').click();
+
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError');
+    });
+    clickChip('sessionLocationChips', 'Home Wall');
+    expect(alertMock).toHaveBeenCalledWith(expect.stringContaining('Quota exceeded'));
+    expect($<HTMLInputElement>('sessionLocationInput').value).toBe('BW Ost');
+    expect($('sessionDetailsSummary').textContent).toContain('BW Ost');
+
+    type('sessionLocationInput', 'Crag');
+    expect($<HTMLInputElement>('sessionLocationInput').value).toBe('BW Ost');
+    setItem.mockRestore();
+  });
+
+  it('returns to Home if a session opened from Home is deleted in another window', async () => {
+    await start([
+      session({
+        id: 's-old',
+        startedAt: '2026-12-20T10:00:00Z',
+        location: 'BW Ost',
+        attempts: [],
+      }),
+    ]);
+
+    expect($('homeScreen')).not.toBeNull();
+    q('[data-session-id="s-old"]').click();
+    expect($('sessionScreen')).not.toBeNull();
+
+    localStorage.setItem('clog', JSON.stringify({ version: 'clog 0.2.0', sessions: [] }));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'clog' }));
+
+    expect($('homeScreen')).not.toBeNull();
+    expect($('sessionScreen')).toBeNull();
   });
 });

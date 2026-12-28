@@ -43,6 +43,16 @@ describe('backup menu', () => {
     expect($('savedSize').classList.contains('over')).toBe(true);
   });
 
+  it('does not crash when opening the menu if storage becomes unreadable', async () => {
+    await start([session()]);
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('Access is denied.', 'SecurityError');
+    });
+    $('openMenuBtn').click();
+    expect($('menuSheet').classList.contains('active')).toBe(true);
+    expect($('savedSize')).toBeNull();
+  });
+
   it('opens and closes', async () => {
     await start([session()]);
     $('openMenuBtn').click();

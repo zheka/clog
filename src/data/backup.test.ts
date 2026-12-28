@@ -156,6 +156,9 @@ describe('validateBackup', () => {
     expect(problemsWithAttempt({ location: 'BW Ost' })).toEqual([
       'session #1, attempt #1 (id a1…): unknown field "location"',
     ]);
+    expect(problemsWithAttempt({ toString: 'sneaky' })).toEqual([
+      'session #1, attempt #1 (id a1…): unknown field "toString"',
+    ]);
     expect(problemsWithAttempt({ tags: [] })).toEqual([
       'session #1, attempt #1 (id a1…): tags must not be empty (omit when empty)',
     ]);

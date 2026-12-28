@@ -82,7 +82,6 @@ describe('Home screen', () => {
     // `after` shown only when set
     const rows = document.querySelectorAll('.session-row');
     expect(rows[0].querySelector('.after-badge')).toBeNull();
-    expect(rows[0].classList.contains('unfinished')).toBe(true);
     expect(rows[1].querySelector('.after-badge')!.textContent).toBe('hard');
     expect(rows[2].querySelector('.after-badge')!.textContent).toBe('easy');
 
@@ -105,6 +104,28 @@ describe('Home screen', () => {
     expect($('sessionDetailsBody').classList.contains('hidden')).toBe(false);
     expect($<HTMLInputElement>('sessionLocationInput').value).toBe('BW Ost');
     expect(storedSessions()).toHaveLength(2);
+  });
+
+  it('refreshes before creating a new session so it prefills a location saved in another window', async () => {
+    const s1 = session({
+      id: 's1',
+      startedAt: '2026-12-25T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [],
+    });
+    const s2 = session({
+      id: 's2',
+      startedAt: '2026-12-26T10:00:00Z',
+      location: 'Home Wall',
+      attempts: [],
+    });
+    await start([s1]);
+    localStorage.setItem('clog', JSON.stringify({ version: 'clog 0.2.0', sessions: [s1, s2] }));
+
+    $('newSessionBtn').click();
+    expect($<HTMLInputElement>('sessionLocationInput').value).toBe('Home Wall');
+    expect(storedSessions()).toHaveLength(3);
+    expect(storedSessions()[2].location).toBe('Home Wall');
   });
 
   it('smart launch: opens directly on Session screen when latest session is active', async () => {

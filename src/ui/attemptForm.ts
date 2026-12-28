@@ -122,9 +122,18 @@ export function createAttemptForm(store: Store) {
     if (result.ok || result.reason !== 'storage') close();
   }
 
-  // The problem screen replaces the app: an open sheet must not come back after starting fresh.
+  // Close the sheet when saved data becomes unusable or when its session disappears (e.g.
+  // deleted or replaced by a backup import in another window).
   effect(() => {
-    if (store.status.value.kind !== 'ready') close();
+    if (store.status.value.kind !== 'ready') {
+      close();
+      return;
+    }
+    const sessions = store.state.value.sessions;
+    const sid = sessionId.peek();
+    if (isOpen.peek() && sid !== null && !sessions.some((s) => s.id === sid)) {
+      close();
+    }
   });
 
   // --- actions -----------------------------------------------------------------
