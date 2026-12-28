@@ -123,8 +123,8 @@ read.
   starting a new session supersedes it; forgotten sessions auto-close after `sameSessionHours`.
 - **Duration, intensity, volume, and periodization stats** are computed on the fly from the raw
   sessions and attempts (duration uses first/start to last attempt, never when `after` was
-  tapped). Session classification (e.g. capacity / strength / power / projecting / deloading) is
-  intentionally deferred until enough `0.2.0` data is collected.
+  tapped). Cross-gym grade calibration, intensity zones, and live block guidance are derived on
+  the fly as specified in [stats-model.md](stats-model.md).
 - **No top-level `tags` registry:** attempt tags have no per-tag metadata, so chip
   suggestions derive directly from `attempts` by recency (just like `location` and `grade`).
   Deleting or editing an attempt never leaves orphaned tags behind.
@@ -329,16 +329,19 @@ sheet** and **Backup menu**).
 - **Header:** `Climbing Log` and the backup menu button.
 - **Periodization graph card** (`4w` / `8w` / `all`): two aligned inline-SVG tracks sharing a
   real calendar X-axis (so rest days and illness gaps show up naturally as empty space, with the
-  line broken across gaps > 10 days):
-  - **Difficulty** (`% max` — load-weighted exponential grade level relative to your current
-    recent max sent grade per `(activity, location)`, or globally for `kilter`), plotted over
-    time with dots tinted by `after`;
-  - **Load** (total grade- and activity-weighted training output, with a dashed recent 8-week
-    median baseline), plotted as vertical bars below. `working` with tags counts as crux work at
-    grade (0.5× load); untagged `working` counts as low-load rehearsal (0.25× load & difficulty).
-  - Below the graph, top tags in the selected window (hidden when empty).
+  line broken across gaps > 10 days), backed by cross-gym grade calibration
+  ([stats-model.md](stats-model.md)):
+  - **Intensity** (`% max` — calibrated relative grade level per `(activity, location)`, or
+    globally for `kilter`), plotted over subtle `Deload` / `Capacity` / `Strength` / `Project`
+    bands with mode-colored mean dots (hollow ring when projecting: `send% < 20%` and
+    `Peak ≥ 100%`) and vertical stems up to top-25% **Peak** intensity;
+  - **Volume** (uncoupled boulder-equivalent tries, `route = 3×`), plotted as zone-stacked
+    vertical bars (`Easy` / `Capacity` / `Strength` / `Project`) with a dashed recent 8-week
+    median Volume reference line;
+  - Below the tracks, a 1-line **Window Volume Split** stacked bar + zone percentage legend,
+    followed by top tags in the selected window (hidden when empty).
 - **Recent sessions:** flat newest-first list (no week grouping). Each row shows date,
-  location, activities, duration, tries, load, `% max`, `after` (`easy` / `normal` / `hard`,
+  location, activities, duration, tries, volume, `% max`, `after` (`easy` / `normal` / `hard`,
   omitted when not set so unfinished sessions stand out), and a thin stacked outcome mix bar.
   Tapping a row opens it on the **Session** screen.
 - **`+` button (`New session`):** immediately opens the **Session** screen for a new session
@@ -357,11 +360,16 @@ Used for both the active session and any opened past session.
   - `Before`: `weak` (`-1`) / `ok` (`0`) / `strong` (`1`) toggle buttons (second tap clears);
   - `After`: `easy` (`-1`) / `normal` (`0`) / `hard` (`1`) toggle buttons (second tap clears);
   - `Delete session` with two-tap confirmation (returns to Home).
-- **Section 2 · Session stats:** headline Load (with tries), Difficulty (`%` of current recent
-  max), and duration; stacked outcome mix bar (`onsight/flash` | `send` | `fail` | `working`)
-  with counts; per-activity grade spread (`sent/tries` per grade, e.g.
-  `4 (2/2) · 5 (2/2) · 6 (2/5) · 7 (1/6)`); top tags in this session. Replaced by a short prompt
-  when the session has 0 attempts.
+- **Section 2 · Session stats:** headline Volume (boulder-equivalent tries + raw try count),
+  Intensity (mean + top-25% peak `% max`), and duration; a **2D Live Session Compass**
+  (`Peak % max` × `Volume`) with the four shaded block target boxes, faint recent-session dots,
+  session trail, and current-session marker (`NOW` when active); on **active sessions**, 4-row
+  `"To finish this session as…"` block hints with this gym's calibrated grade badge inline
+  (scaling remaining volume to `routes` ÷ 3 on route sessions); on **completed sessions**, a
+  compact zone-volume split bar and calibrated gym grade guide; stacked outcome mix bar
+  (`onsight/flash` | `send` | `fail` | `working`) with counts; zone-colored per-activity grade
+  spread (using inferred color order for pure color circuits); and top tags in this session.
+  Replaced by a short prompt when the session has 0 attempts.
 - **Section 3 · Attempts:** newest first. Each card shows time, optional activity badge (only
   when the session mixes >1 activity), the activity's fields as badges, the outcome badge in its
   category colour, and any `"what was hard"` tags. Tapping a card opens the Attempt sheet to
@@ -459,9 +467,9 @@ itself. A valid empty backup (`sessions: []`) can be imported.
 - **Sync** through one JSON file in Google Drive's app folder, in the backup format, merged by
   `session.id` and nested `attempt.id`. Needs `updatedAt` and `deletedAt` (a patch version);
   until then deletes are real deletes.
-- **Objective session classification** (`deloading`, `capacity`, `strength`, `power`,
-  `projecting`) derived on the fly once enough `0.2.0` data (`tags`, `before`/`after`,
-  mixed sessions) is collected.
+- **Subjective divergence signals** (Stage 3 of [stats-model.md](stats-model.md)): surfacing
+  mismatches between objective Volume/Intensity and subjective `before`/`after` ratings once
+  more `0.2.0` data is collected.
 
 ## Open questions
 

@@ -3,10 +3,13 @@ import {
   attemptEffort,
   buildGradeBaseline,
   compareGrades,
+  computeCalibratedGradeGuide,
   computeGradeSpread,
   computeOutcomeMix,
   computePeriodTimeline,
+  computeSessionBlockHints,
   computeSessionStats,
+  computeSessionTrail,
   formatDuration,
   gradeFactor,
   intensityZone,
@@ -14,6 +17,7 @@ import {
   scaleKey,
   sessionDurationMinutes,
   topTags,
+  zonePercentages,
 } from './stats';
 import { makeAttempt, makeSession } from './test-helpers';
 
@@ -811,5 +815,199 @@ describe('computePeriodTimeline', () => {
     expect(tAll.points[0].difficultyPct).toBe(25); // old grade 5 vs current max 7
     expect(tAll.windowZones.easy).toBe(1);
     expect(tAll.tags.map((t) => t.tag)).toContain('oldtag');
+  });
+});
+
+describe('Stage 2b helpers: session trail, calibrated grade guides, and block hints', () => {
+  const now = new Date('2026-12-27T12:00:00Z');
+
+  it('computes cumulative session trail checkpoints ending at the session final state', () => {
+    const bw1 = makeSession({
+      id: 'bw1',
+      startedAt: '2026-12-10T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        makeAttempt({ grade: '7', outcome: 'fail' }),
+        makeAttempt({ grade: '7', outcome: 'fail' }),
+      ],
+    });
+    const bw2 = makeSession({
+      id: 'bw2',
+      startedAt: '2026-12-26T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        makeAttempt({ grade: '5', outcome: 'flash' }),
+        makeAttempt({ grade: '5', outcome: 'flash' }),
+        makeAttempt({ grade: '6', outcome: 'send' }),
+        makeAttempt({ grade: '6', outcome: 'send' }),
+        makeAttempt({ grade: '7', outcome: 'fail' }),
+        makeAttempt({ grade: '7', outcome: 'send' }),
+      ],
+    });
+    const baseline = buildGradeBaseline([bw1, bw2], now);
+    const stats = computeSessionStats(bw2, baseline);
+    const trail = computeSessionTrail(bw2, baseline);
+
+    expect(trail.length).toBeGreaterThanOrEqual(3);
+    // Early warmup checkpoint has lower volume and lower peak intensity than final point
+    expect(trail[0].volume).toBeLessThan(stats.volume);
+    expect(trail[0].peakDifficultyPct).toBeLessThan(stats.peakDifficultyPct);
+    // Final checkpoint matches exact session stats
+    const last = trail[trail.length - 1];
+    expect(last).toEqual({
+      attemptCount: 6,
+      peakDifficultyPct: stats.peakDifficultyPct,
+      volume: stats.volume,
+    });
+  });
+
+  it('formats calibrated grade guides in each gym native scale (plain numeric, V, UIAA, French, YDS, color)', () => {
+    // Benchmark plain integer gym (M = 7)
+    const bw1 = makeSession({
+      id: 'b1',
+      startedAt: '2026-12-10T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        makeAttempt({ grade: '7', outcome: 'fail' }),
+        makeAttempt({ grade: '7', outcome: 'fail' }),
+      ],
+    });
+    const bw2 = makeSession({
+      id: 'b2',
+      startedAt: '2026-12-20T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        makeAttempt({ grade: '7', outcome: 'fail' }),
+        makeAttempt({ grade: '7', outcome: 'send' }),
+      ],
+    });
+    const bwBase = buildGradeBaseline([bw1, bw2], now);
+    expect(computeCalibratedGradeGuide(bwBase.scales.get(scaleKey('boulder', 'BW Ost'))!)).toEqual({
+      easy: '≤ 5',
+      capacity: '6',
+      strength: '7',
+      project: '8+',
+    });
+
+    // Kilter V-scale benchmark (M = v5)
+    const k1 = makeSession({
+      id: 'k1',
+      startedAt: '2026-12-10T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        makeAttempt({ activity: 'kilter', angle: '40', grade: 'v5', outcome: 'fail' }),
+        makeAttempt({ activity: 'kilter', angle: '40', grade: 'v5', outcome: 'fail' }),
+      ],
+    });
+    const k2 = makeSession({
+      id: 'k2',
+      startedAt: '2026-12-20T10:00:00Z',
+      location: 'BW Ost',
+      attempts: [
+        makeAttempt({ activity: 'kilter', angle: '40', grade: 'v5', outcome: 'fail' }),
+        makeAttempt({ activity: 'kilter', angle: '40', grade: 'v5', outcome: 'send' }),
+      ],
+    });
+    const kBase = buildGradeBaseline([k1, k2], now);
+    expect(computeCalibratedGradeGuide(kBase.scales.get('kilter')!)).toEqual({
+      easy: '≤ v3',
+      capacity: 'v4',
+      strength: 'v5',
+      project: 'v6+',
+    });
+
+    // Pure color gym (yellow < brown < grey < black, M = grey)
+    const c1 = makeSession({
+      id: 'cg1',
+      startedAt: '2026-12-10T10:00:00Z',
+      location: 'Color Gym',
+      attempts: [
+        makeAttempt({ grade: 'yellow', outcome: 'flash' }),
+        makeAttempt({ grade: 'brown', outcome: 'send' }),
+        makeAttempt({ grade: 'grey', outcome: 'fail' }),
+        makeAttempt({ grade: 'grey', outcome: 'fail' }),
+        makeAttempt({ grade: 'black', outcome: 'fail' }),
+      ],
+    });
+    const c2 = makeSession({
+      id: 'cg2',
+      startedAt: '2026-12-20T10:00:00Z',
+      location: 'Color Gym',
+      attempts: [
+        makeAttempt({ grade: 'brown', outcome: 'flash' }),
+        makeAttempt({ grade: 'grey', outcome: 'send' }),
+        makeAttempt({ grade: 'black', outcome: 'fail' }),
+      ],
+    });
+    const cBase = buildGradeBaseline([c1, c2], now);
+    expect(
+      computeCalibratedGradeGuide(cBase.scales.get(scaleKey('boulder', 'Color Gym'))!),
+    ).toEqual({
+      easy: '≤ yellow',
+      capacity: 'brown',
+      strength: 'grey',
+      project: 'black',
+    });
+
+    // UIAA route benchmark (M = 8-)
+    const r1 = makeSession({
+      id: 'r1',
+      startedAt: '2026-12-10T10:00:00Z',
+      location: 'TK',
+      attempts: [
+        makeAttempt({ activity: 'route', grade: '8-', outcome: 'fail' }),
+        makeAttempt({ activity: 'route', grade: '8-', outcome: 'fail' }),
+      ],
+    });
+    const r2 = makeSession({
+      id: 'r2',
+      startedAt: '2026-12-20T10:00:00Z',
+      location: 'TK',
+      attempts: [
+        makeAttempt({ activity: 'route', grade: '8-', outcome: 'fail' }),
+        makeAttempt({ activity: 'route', grade: '8-', outcome: 'send' }),
+      ],
+    });
+    const rBase = buildGradeBaseline([r1, r2], now);
+    const uiaaGuide = computeCalibratedGradeGuide(rBase.scales.get(scaleKey('route', 'TK'))!);
+    expect(uiaaGuide.easy).toMatch(/^≤ 6/);
+    expect(uiaaGuide.strength).toContain('8-');
+    expect(uiaaGuide.project).not.toContain('++');
+  });
+
+  it('builds dynamic 4-row block hints and scales route sessions by ÷ 3', () => {
+    const guide = { easy: '≤ 5', capacity: '6', strength: '7', project: '8+' };
+
+    // Mid-session boulder at Peak 100%, Vol 10 -> Deload & Capacity passed, Strength on-track
+    const boulderHints = computeSessionBlockHints(
+      { volume: 10, peakDifficultyPct: 100 },
+      guide,
+      'boulder',
+    );
+    expect(boulderHints).toHaveLength(4);
+    expect(boulderHints[0]).toMatchObject({ zone: 'easy', status: 'passed' });
+    expect(boulderHints[1]).toMatchObject({ zone: 'capacity', status: 'passed' });
+    expect(boulderHints[2]).toMatchObject({
+      zone: 'strength',
+      status: 'on-track',
+      gradeBadge: '7',
+    });
+    expect(boulderHints[2].hint).toContain('tries on 7');
+    expect(boulderHints[3].hint).toContain('Switch to 8+ now');
+
+    // Route session at Peak 50%, Vol 9 (3 routes) -> remaining volume scaled ÷ 3 to routes
+    const routeGuide = { easy: '≤ 6-', capacity: '6–7', strength: '7+–8-', project: '≥ 8' };
+    const routeHints = computeSessionBlockHints(
+      { volume: 9, peakDifficultyPct: 50 },
+      routeGuide,
+      'route',
+    );
+    expect(routeHints[1]).toMatchObject({ zone: 'capacity', status: 'on-track' });
+    expect(routeHints[1].hint).toContain('routes on 6–7');
+    expect(routeHints[2].hint).toContain('routes on 7+–8-');
+
+    // zonePercentages always sums to 100 for non-empty volumes
+    const pcts = zonePercentages({ easy: 1, capacity: 1, strength: 1, project: 0 });
+    expect(pcts.easy + pcts.capacity + pcts.strength + pcts.project).toBe(100);
   });
 });

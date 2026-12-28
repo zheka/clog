@@ -306,3 +306,34 @@ climbing, the single history list was replaced by two focused screens without a 
   highlighting sessions without `after` handles both in-progress and unfinished sessions).
 - Week grouping on the recent sessions list (the calendar X-axis on the graph already shows
   weekly rhythm and rest gaps).
+
+## 2026-12-28 · Cross-gym grade calibration, uncoupled periodization graphs, and live session compass
+
+Analysing the real 17-session log showed three gaps in the initial per-gym `maxSent` stats:
+easy 1-visit travel gyms inflated to `100% max`, pure color circuits fell back to alphabetical
+order, and grade-weighted Load correlated heavily (`r = 0.85`) with Difficulty so high-volume
+capacity sessions visually mirrored low-volume strength sessions.
+
+- **Calibrated cross-gym baseline (no schema changes):** 12-week benchmark scales (`>= 2`
+  sessions, `>= 3` fails, `>= 1` send) anchor directly to `maxSent` and fit per-activity MAP
+  logistic outcome curves (with universal climbing priors below threshold); non-benchmark scales
+  estimate `M_L` via regularized log-likelihood (sharing priors within standard systems `v`,
+  `french`, `yds`, UIAA, while plain integers and colors stay gym-local); opaque color grades
+  infer easiest-to-hardest order via within-session first-appearance precedence + empirical
+  hardness; old unvisited gyms (> 12w) age by contemporaneous benchmark progression.
+- **Uncoupled Intensity & Zone-Stacked Volume on Home:** dropping `2^Δ` from the bottom track
+  makes Deload, Capacity, Strength, and Projecting visually distinct (`r = 0.23`), paired with
+  mean + peak stems, hollow projecting dots, 8-week median Volume reference line, and a 1-line
+  Window Volume Split.
+- **2D Live Session Compass & gym-native block hints on Session:** plots `Peak % max` × `Volume`
+  against the four block target boxes with recent-session context and progression trail. Active
+  sessions show 4-row `"To finish this session as…"` hints using the current gym's own calibrated
+  grades (scaling route volume ÷ 3); completed sessions collapse them into a compact zone split
+  and gym grade guide.
+
+**Rejected:**
+
+- Manual grade conversion tables or per-gym settings (adds maintenance burden and schema bloat;
+  inferred calibration works directly from `clog 0.2.0` attempts).
+- Keeping Load on the Home bottom track (exponential `2^Δ` hides high-volume sub-max capacity
+  blocks).

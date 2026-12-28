@@ -1,8 +1,25 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { config, findActivity, outcomeCategory } from '../config';
 import { getField } from '../core/attempt';
-import { AFTER_LABELS, BEFORE_LABELS, formatDay, formatTime } from '../core/sessions';
-import { buildGradeBaseline, computeSessionStats, formatDuration } from '../core/stats';
+import {
+  AFTER_LABELS,
+  BEFORE_LABELS,
+  formatDay,
+  formatTime,
+  isSessionActive,
+} from '../core/sessions';
+import {
+  buildGradeBaseline,
+  computeCalibratedGradeGuide,
+  computeSessionBlockHints,
+  computeSessionStats,
+  computeSessionTrail,
+  formatDuration,
+  INTENSITY_ZONES,
+  scaleKey,
+  zonePercentages,
+  type IntensityZone,
+} from '../core/stats';
 import { suggestLocations } from '../core/suggestions';
 import { cleanText } from '../core/text';
 import { RATINGS, type Attempt, type Rating, type Session } from '../core/types';
@@ -12,7 +29,22 @@ import { ChipRow } from './ChipRow';
 import { DoneInput } from './DoneInput';
 import { reported } from './dom';
 import { OutcomeMixBar } from './OutcomeMixBar';
+import { SessionCompass, type RecentCompassPoint } from './SessionCompass';
 import { TwoTapButton } from './TwoTapButton';
+
+const ZONE_LABELS: Record<IntensityZone, string> = {
+  easy: 'Easy',
+  capacity: 'Capacity',
+  strength: 'Strength',
+  project: 'Project',
+};
+
+const GUIDE_SHORT_LABELS: Record<IntensityZone, string> = {
+  easy: 'Easy',
+  capacity: 'Cap',
+  strength: 'Str',
+  project: 'Proj',
+};
 
 interface Props {
   store: Store;
@@ -169,6 +201,47 @@ export function SessionScreen({
     () => (session ? computeSessionStats(session, baseline) : null),
     [session, baseline],
   );
+  const trail = useMemo(
+    () => (session ? computeSessionTrail(session, baseline) : []),
+    [session, baseline],
+  );
+  const recentContext = useMemo<RecentCompassPoint[]>(() => {
+    if (!session) return [];
+    const currentMs = Date.parse(session.startedAt);
+    const windowMs = 84 * 24 * 60 * 60 * 1000;
+    return sessions
+      .filter(
+        (s) =>
+          s.id !== session.id &&
+          s.attempts.length > 0 &&
+          Math.abs(Date.parse(s.startedAt) - currentMs) <= windowMs,
+      )
+      .slice(-20)
+      .map((s) => {
+        const st = computeSessionStats(s, baseline);
+        return {
+          sessionId: s.id,
+          peakDifficultyPct: st.peakDifficultyPct,
+          volume: st.volume,
+        };
+      });
+  }, [sessions, session, baseline]);
+
+  const activeSession = session ? isSessionActive(session) : false;
+  const primaryActivity = attempts.length > 0 ? attempts[attempts.length - 1].activity : null;
+  const primaryScale =
+    session && primaryActivity
+      ? baseline.scales.get(scaleKey(primaryActivity, session.location))
+      : undefined;
+  const gradeGuide = primaryScale ? computeCalibratedGradeGuide(primaryScale) : null;
+  const blockHints =
+    activeSession && stats && gradeGuide && primaryActivity
+      ? computeSessionBlockHints(stats, gradeGuide, primaryActivity)
+      : null;
+  const zoneTotal = stats
+    ? stats.zones.easy + stats.zones.capacity + stats.zones.strength + stats.zones.project
+    : 0;
+  const zonePcts = stats ? zonePercentages(stats.zones) : null;
   const isMixed = (stats?.activities.length ?? 0) > 1;
 
   const summaryParts = [cleanText(locationText) || 'New session', formatDay(startedAt)];
@@ -283,20 +356,87 @@ export function SessionScreen({
           <>
             <div class="stats-headline">
               <div class="stat-metric">
-                <span class="stat-value">{stats.load}</span>
+                <span class="stat-value">{stats.volume}</span>
                 <span class="stat-label">
-                  load · {stats.tries} {stats.tries === 1 ? 'try' : 'tries'}
+                  vol · {stats.tries} {stats.tries === 1 ? 'try' : 'tries'}
                 </span>
               </div>
               <div class="stat-metric">
                 <span class="stat-value">{stats.difficultyPct}%</span>
-                <span class="stat-label">of max</span>
+                <span class="stat-label">mean · {stats.peakDifficultyPct}% peak</span>
               </div>
               <div class="stat-metric">
                 <span class="stat-value">{formatDuration(stats.durationMinutes)}</span>
                 <span class="stat-label">duration</span>
               </div>
             </div>
+
+            <SessionCompass
+              stats={stats}
+              trail={trail}
+              recentSessions={recentContext}
+              isActive={activeSession}
+            />
+
+            {blockHints ? (
+              <div id="blockHints" class="block-hints">
+                <div class="block-hints-title">To finish this session as…</div>
+                {blockHints.map((row) => (
+                  <div
+                    key={row.zone}
+                    class={`block-hint-row status-${row.status} zone-${row.zone}`}
+                    data-block={row.zone}
+                  >
+                    <div class="block-hint-head">
+                      <span class="block-hint-name">
+                        <span class={`zone-dot zone-${row.zone}`} />
+                        {row.label}
+                      </span>
+                      <span class={`grade-zone-badge zone-${row.zone}`}>{row.gradeBadge}</span>
+                    </div>
+                    <span class="block-hint-text">{row.hint}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div id="sessionZoneSummary" class="session-zone-summary">
+                {zoneTotal > 0 && zonePcts && (
+                  <div class="volume-split">
+                    <div class="volume-split-bar" role="img" aria-label="Session volume by zone">
+                      {INTENSITY_ZONES.map((z) => {
+                        const val = stats.zones[z];
+                        if (val <= 0) return null;
+                        return (
+                          <div
+                            key={z}
+                            class={`volume-split-seg zone-${z}`}
+                            style={{ width: `${(val / zoneTotal) * 100}%` }}
+                          />
+                        );
+                      })}
+                    </div>
+                    <div class="volume-split-legend">
+                      {INTENSITY_ZONES.map((z) => (
+                        <span key={z} class="volume-split-item">
+                          <span class={`zone-dot zone-${z}`} />
+                          {`${ZONE_LABELS[z]} ${zonePcts[z]}%`}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {gradeGuide && (
+                  <div id="gymGradeGuide" class="gym-grade-guide">
+                    <span class="gym-grade-guide-label">Gym scale:</span>
+                    {INTENSITY_ZONES.map((z) => (
+                      <span key={z} class={`grade-zone-badge zone-${z}`}>
+                        {`${GUIDE_SHORT_LABELS[z]} ${gradeGuide[z]}`}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             <OutcomeMixBar mix={stats.mix} />
 
@@ -305,9 +445,16 @@ export function SessionScreen({
                 {stats.gradeSpread.map(({ activity, grades }) => (
                   <div key={activity} class="grade-spread-row">
                     <span class="grade-spread-activity">{activity}</span>
-                    <span class="grade-spread-values">
-                      {grades.map((g) => `${g.grade} (${g.sent}/${g.tries})`).join(' · ')}
-                    </span>
+                    <div class="grade-spread-values">
+                      {grades.map((g) => (
+                        <span
+                          key={g.grade}
+                          class={g.zone ? `grade-spread-pill zone-${g.zone}` : 'grade-spread-pill'}
+                        >
+                          {`${g.grade} (${g.sent}/${g.tries})`}
+                        </span>
+                      ))}
+                    </div>
                   </div>
                 ))}
               </div>

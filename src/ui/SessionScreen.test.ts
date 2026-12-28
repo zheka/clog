@@ -117,13 +117,18 @@ describe('Session screen', () => {
 
     await start([mixed, single]);
 
-    // Single-activity session: no activity badge on cards
+    // Single-activity completed session: no activity badge on cards, compass + completed zone summary
     q('[data-session-id="s-single"]').click();
     expect(document.querySelectorAll('.activity-badge')).toHaveLength(0);
     expect($('sessionStats').textContent).toContain('2 tries');
-    expect($('sessionStats').textContent).toContain('of max');
+    expect($('sessionStats').textContent).toContain('peak');
     expect($('sessionStats').textContent).toContain('30m');
-    expect($('gradeSpread').textContent).toContain('5 (1/1) · 6 (0/1)');
+    expect($('sessionCompassSvg')).not.toBeNull();
+    expect(document.querySelectorAll('.compass-box')).toHaveLength(4);
+    expect($('blockHints')).toBeNull(); // completed session shows summary instead of live hints
+    expect($('sessionZoneSummary')).not.toBeNull();
+    expect($('gymGradeGuide')).not.toBeNull();
+    expect(texts('.grade-spread-pill')).toEqual(['5 (1/1)', '6 (0/1)']);
     expect($('sessionTags').textContent).toContain('crimp 1');
     // Attempts listed newest first
     expect(
@@ -136,6 +141,79 @@ describe('Session screen', () => {
     expect(texts('.activity-badge')).toEqual(['kilter', 'boulder']);
     expect($('gradeSpread').textContent).toContain('boulder');
     expect($('gradeSpread').textContent).toContain('kilter');
+  });
+
+  it('shows live 4-row block hints & NOW compass marker on active sessions (scaling routes ÷ 3) and inferred color grade order', async () => {
+    // Active route session (started 1h before NOW, no `after`)
+    const activeRoute = session({
+      id: 's-active-route',
+      startedAt: '2026-12-27T11:00:00Z',
+      location: 'TK',
+      attempts: [
+        attempt({
+          id: 'r1',
+          loggedAt: '2026-12-27T11:05:00Z',
+          activity: 'route',
+          grade: '6+',
+          outcome: 'onsight',
+        }),
+        attempt({
+          id: 'r2',
+          loggedAt: '2026-12-27T11:20:00Z',
+          activity: 'route',
+          grade: '7-',
+          outcome: 'onsight',
+        }),
+      ],
+    });
+
+    await start([activeRoute]);
+    // Smart-launches directly into the active route session
+    expect($('sessionScreen')).not.toBeNull();
+    expect($('sessionCompassSvg').textContent).toContain('NOW');
+    expect($('blockHints')).not.toBeNull();
+    expect($('sessionZoneSummary')).toBeNull();
+    expect(document.querySelectorAll('.block-hint-row')).toHaveLength(4);
+    expect($('blockHints').textContent).toContain('To finish this session as…');
+    expect($('blockHints').textContent).toMatch(/routes?/);
+
+    // Setting `after` closes the session and switches live hints to completed zone summary + guide
+    $('sessionDetailsHeader').click();
+    q('#afterRating [data-rating="0"]').click();
+    expect($('blockHints')).toBeNull();
+    expect($('sessionZoneSummary')).not.toBeNull();
+    expect($('gymGradeGuide')).not.toBeNull();
+
+    // Pure color gym: grade spread uses inferred color order instead of alphabetical
+    const colorSession = session({
+      id: 's-color',
+      startedAt: '2026-12-26T10:00:00Z',
+      location: 'Color Gym',
+      after: 0,
+      attempts: [
+        attempt({
+          id: 'c1',
+          loggedAt: '2026-12-26T10:05:00Z',
+          grade: 'yellow',
+          outcome: 'flash',
+        }),
+        attempt({
+          id: 'c2',
+          loggedAt: '2026-12-26T10:15:00Z',
+          grade: 'brown',
+          outcome: 'send',
+        }),
+        attempt({
+          id: 'c3',
+          loggedAt: '2026-12-26T10:25:00Z',
+          grade: 'black',
+          outcome: 'fail',
+        }),
+      ],
+    });
+    await start([colorSession]);
+    q('[data-session-id="s-color"]').click();
+    expect(texts('.grade-spread-pill')).toEqual(['yellow (1/1)', 'brown (1/1)', 'black (0/1)']);
   });
 
   it('deletes a session with two-tap confirmation and returns to Home', async () => {

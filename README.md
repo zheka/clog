@@ -33,8 +33,9 @@ src/
     types.ts            Session, Attempt, Outcome, Rating, Category
     attempt.ts          create and update attempts, normalise tags
     sessions.ts         create/update sessions, active-session detection, date formatting
-    stats.ts            on-the-fly stats: duration, grade-weighted Load & Difficulty (% max),
-                        outcome mix, per-activity grade spread, period timeline & top tags
+    stats.ts            on-the-fly stats: cross-gym grade calibration, color-grade ordering,
+                        uncoupled Volume & Intensity (mean/peak/zones), outcome mix, grade
+                        spread, period timeline, session trail & live block hints
     text.ts             cleaning and normalising typed text
     suggestions.ts      recency chip suggestions for locations, activity fields, and tags
   data/
@@ -43,8 +44,9 @@ src/
   ui/                 Preact components
     App.tsx             navigation (smart launch), header, problem screen, Home/Session, sheets
     HomeScreen.tsx      periodization graph card + flat newest-first recent sessions list
-    PeriodGraph.tsx     aligned Difficulty (% max) & Load inline-SVG timeline (4w/8w/all)
-    SessionScreen.tsx   collapsible session details, live session stats, attempts list
+    PeriodGraph.tsx     uncoupled Intensity (% max) & Zone-Stacked Volume timeline (4w/8w/all)
+    SessionCompass.tsx  2D Live Session Compass (Peak % max × Volume) with block target boxes
+    SessionScreen.tsx   collapsible session details, live compass/block hints/stats, attempts list
     OutcomeMixBar.tsx   stacked outcome mix bar (onsight/flash | send | fail | working)
     attemptForm.ts      the attempt form's state (signals) and actions, no markup
     AttemptSheet.tsx    new/edit attempt sheet (Kind bar, fields, tags, outcomes, delete)

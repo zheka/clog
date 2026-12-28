@@ -1,10 +1,10 @@
 # Clog stats & periodization model
 
-How Clog turns raw gym, route, and board attempts into cross-gym **Difficulty** (`% max`),
-**Load**, and (next) explicit visual periodization across training modes.
+How Clog turns raw gym, route, and board attempts into cross-gym **Intensity** (`% max`),
+uncoupled **Volume**, and explicit visual periodization across training modes.
 
 - **Status:** Stage 1 (calibration), Stage 2 (Home periodization graphs), and Stage 2b
-  (per-session live compass & block hints) are specified and agreed. Stage 3 (subjective
+  (per-session live compass & block hints) are **implemented**. Stage 3 (subjective
   ratings) is planned once more `0.2.0` data is collected.
 - **No schema changes:** everything is derived on the fly from `clog 0.2.0` sessions and
   attempts (no grade conversion tables, no gym settings, no extra taps while logging).
@@ -13,15 +13,15 @@ How Clog turns raw gym, route, and board attempts into cross-gym **Difficulty** 
 
 ## Roadmap
 
-1. **Stage 1 · Grade & difficulty calibration (agreed):** infer each gym's grade scale and
+1. **Stage 1 · Grade & difficulty calibration (shipped):** infer each gym's grade scale and
    offset relative to your current max—handling mixed grading systems, one-off travel gyms,
    and unnumbered color circuits.
-2. **Stage 2 · Home periodization graphs (agreed):** uncoupled Intensity (mean + peak over zone
+2. **Stage 2 · Home periodization graphs (shipped):** uncoupled Intensity (mean + peak over zone
    bands) and Zone-Stacked Volume timeline + window volume split on the Home screen.
-3. **Stage 2b · Per-session live compass & block hints (agreed):** Session screen 2D Live
+3. **Stage 2b · Per-session live compass & block hints (shipped):** Session screen 2D Live
    Session Compass (`Peak Intensity` × `Volume`) paired with dynamic 4-block hints using the
    current gym's calibrated grades.
-4. **Stage 3 · Subjective context (later):** combine external Volume/Intensity with `before`
+4. **Stage 3 · Subjective context (planned):** combine external Volume/Intensity with `before`
    (readiness), `after` (RPE), and `"what was hard"` tags—e.g. flagging recovery fatigue when a
    `50% max` session feels `hard`.
 
@@ -183,7 +183,7 @@ Given $\Delta = v(g) - M_L$, attempt effort is unchanged from the current model:
 
 ---
 
-## Stage 2 · Home screen periodization graphs (agreed)
+## Stage 2 · Home screen periodization graphs (shipped)
 
 Once every attempt has a calibrated $\Delta$ across all gyms and grading systems, the Home
 screen makes **Deload**, **Capacity**, **Strength / Power**, and **Projecting** visually
@@ -244,7 +244,7 @@ while the Home periodization card plots uncoupled **Intensity** over **Zone-Stac
 
 ---
 
-## Stage 2b · Per-session live compass & block hints (agreed)
+## Stage 2b · Per-session live compass & block hints (shipped)
 
 Goal on the **Session screen**: while climbing, immediately see **where this session stands
 right now** and **what to climb next (grade + remaining volume) to land in each block**

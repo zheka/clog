@@ -2,11 +2,11 @@ import {
   computePeriodTimeline,
   INTENSITY_ZONES,
   PERIOD_RANGES,
+  zonePercentages,
   type GradeBaseline,
   type IntensityZone,
   type PeriodRange,
   type TimelinePoint,
-  type ZoneVolume,
 } from '../core/stats';
 import type { Session } from '../core/types';
 
@@ -72,23 +72,6 @@ function lineSegments(points: readonly TimelinePoint[]): TimelinePoint[][] {
   }
   if (current.length >= 2) segments.push(current);
   return segments;
-}
-
-/** Rounds zone shares to integer percentages that sum cleanly to 100. */
-function zonePercentages(zones: ZoneVolume): Record<IntensityZone, number> {
-  const total = zones.easy + zones.capacity + zones.strength + zones.project;
-  if (total <= 0) return { easy: 0, capacity: 0, strength: 0, project: 0 };
-  const exact = INTENSITY_ZONES.map((z) => {
-    const raw = (zones[z] / total) * 100;
-    const floor = Math.floor(raw);
-    return { z, floor, frac: raw - floor };
-  });
-  const rem = 100 - exact.reduce((sum, e) => sum + e.floor, 0);
-  const byFrac = [...exact].sort((a, b) => b.frac - a.frac);
-  const result = { easy: 0, capacity: 0, strength: 0, project: 0 };
-  for (const e of exact) result[e.z] = e.floor;
-  for (let i = 0; i < rem && i < byFrac.length; i++) result[byFrac[i].z]++;
-  return result;
 }
 
 /**

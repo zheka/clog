@@ -1323,3 +1323,392 @@ export function computePeriodTimeline(
     tags: topTags(windowAttempts, 6),
   };
 }
+
+/** Rounds zone shares to integer percentages that sum cleanly to 100. */
+export function zonePercentages(zones: ZoneVolume): Record<IntensityZone, number> {
+  const total = zones.easy + zones.capacity + zones.strength + zones.project;
+  if (total <= 0) return { easy: 0, capacity: 0, strength: 0, project: 0 };
+  const exact = INTENSITY_ZONES.map((z) => {
+    const raw = (zones[z] / total) * 100;
+    const floor = Math.floor(raw);
+    return { z, floor, frac: raw - floor };
+  });
+  const rem = 100 - exact.reduce((sum, e) => sum + e.floor, 0);
+  const byFrac = [...exact].sort((a, b) => b.frac - a.frac);
+  const result = { easy: 0, capacity: 0, strength: 0, project: 0 };
+  for (const e of exact) result[e.z] = e.floor;
+  for (let i = 0; i < rem && i < byFrac.length; i++) result[byFrac[i].z]++;
+  return result;
+}
+
+export interface BlockTarget {
+  zone: IntensityZone;
+  label: string;
+  peakMin: number;
+  peakMax: number;
+  volMin: number;
+  volMax: number;
+}
+
+/** 2D Session Compass target boxes (`Peak % max` × `Volume`). */
+export const BLOCK_TARGETS: readonly BlockTarget[] = [
+  { zone: 'easy', label: 'Deload', peakMin: 0, peakMax: 35, volMin: 0, volMax: 15 },
+  { zone: 'capacity', label: 'Capacity', peakMin: 25, peakMax: 70, volMin: 20, volMax: 38 },
+  { zone: 'strength', label: 'Strength', peakMin: 70, peakMax: 108, volMin: 14, volMax: 28 },
+  { zone: 'project', label: 'Project', peakMin: 108, peakMax: 145, volMin: 8, volMax: 20 },
+];
+
+export interface CompassPoint {
+  attemptCount: number;
+  peakDifficultyPct: number;
+  volume: number;
+}
+
+/**
+ * Computes cumulative `(peakDifficultyPct, volume)` checkpoints across a session so the 2D
+ * Live Session Compass can draw the session's progression trail up to its current state.
+ */
+export function computeSessionTrail(
+  session: Session,
+  baseline: GradeBaseline,
+  cfg: AppConfig = config,
+): CompassPoint[] {
+  const n = session.attempts.length;
+  if (n === 0) return [];
+
+  const checkpoints: number[] = [];
+  if (n <= 4) {
+    for (let i = 1; i <= n; i++) checkpoints.push(i);
+  } else {
+    for (const frac of [0.25, 0.5, 0.75, 1]) {
+      const idx = Math.max(1, Math.min(n, Math.round(n * frac)));
+      if (checkpoints[checkpoints.length - 1] !== idx) checkpoints.push(idx);
+    }
+  }
+
+  const efforts = session.attempts.map((a) => attemptEffort(a, session.location, baseline, cfg));
+  const trail: CompassPoint[] = [];
+  let runningVol = 0;
+  const seenDiffs: number[] = [];
+  let cpIdx = 0;
+
+  for (let i = 0; i < n; i++) {
+    runningVol += efforts[i].volume;
+    seenDiffs.push(efforts[i].difficulty);
+    if (i + 1 === checkpoints[cpIdx]) {
+      const sorted = [...seenDiffs].sort((a, b) => b - a);
+      const topK = Math.max(1, Math.ceil(sorted.length * 0.25));
+      let sum = 0;
+      for (let j = 0; j < topK; j++) sum += sorted[j];
+      trail.push({
+        attemptCount: i + 1,
+        peakDifficultyPct: Math.round((sum / topK) * 100),
+        volume: round1(runningVol),
+      });
+      cpIdx++;
+    }
+  }
+  return trail;
+}
+
+const FRENCH_SUB_LABELS = ['a', 'a+', 'b', 'b+', 'c', 'c+'] as const;
+const YDS_SUB_LABELS = ['a', 'b', 'c', 'd'] as const;
+
+function formatUiaa(v: number): string {
+  const thirds = Math.max(3, Math.round(v * 3));
+  const base = Math.round(thirds / 3);
+  const rem = thirds - base * 3;
+  return rem < 0 ? `${base}-` : rem > 0 ? `${base}+` : `${base}`;
+}
+
+function formatFrench(v: number): string {
+  const idx = Math.max(18, Math.round(v * 2)); // floor at 3a (idx 18 -> 3a)
+  const num = Math.floor(idx / 6);
+  const sub = FRENCH_SUB_LABELS[idx % 6];
+  return `${num}${sub}`;
+}
+
+function formatYds(v: number): string {
+  if (v < 9.875) return `5.${Math.max(4, Math.round(v))}`;
+  const q = Math.round(v * 4);
+  const num = Math.floor(q / 4);
+  return `5.${num}${YDS_SUB_LABELS[q % 4]}`;
+}
+
+function formatRangeLabel(lo: string, hi: string): string {
+  return lo === hi ? lo : `${lo}–${hi}`;
+}
+
+function formatAtLeast(label: string): string {
+  return /[+-]$/.test(label) ? `≥ ${label}` : `${label}+`;
+}
+
+/**
+ * Formats calibrated gym-native grade badges for each of the 4 training zones (`easy` /
+ * `capacity` / `strength` / `project`) directly from a scale's calibrated `M_L`.
+ */
+export function computeCalibratedGradeGuide(scale: ScaleBaseline): Record<IntensityZone, string> {
+  if (scale.family === null) {
+    const byZone: Record<IntensityZone, string[]> = {
+      easy: [],
+      capacity: [],
+      strength: [],
+      project: [],
+    };
+    for (const g of scale.orderedGrades) {
+      const r = scale.ranks.get(g);
+      if (r === undefined) continue;
+      byZone[intensityZone(r - scale.maxRank)].push(g);
+    }
+    const fmtList = (list: readonly string[], prefix?: string): string => {
+      if (list.length === 0) return '—';
+      if (list.length === 1) return prefix ? `${prefix} ${list[0]}` : list[0];
+      return `${list[0]}–${list[list.length - 1]}`;
+    };
+    const hardest = scale.orderedGrades[scale.orderedGrades.length - 1];
+    const easiest = scale.orderedGrades[0];
+    return {
+      easy: byZone.easy.length > 0 ? fmtList(byZone.easy, '≤') : easiest ? `< ${easiest}` : '—',
+      capacity: fmtList(byZone.capacity),
+      strength: fmtList(byZone.strength),
+      project: byZone.project.length > 0 ? fmtList(byZone.project) : hardest ? `> ${hardest}` : '—',
+    };
+  }
+
+  const m = scale.maxValue;
+  if (scale.family === 'v') {
+    const upper = scale.orderedGrades.some((g) => /^V/.test(g));
+    const pfx = upper ? 'V' : 'v';
+    const fmt = (n: number) => `${pfx}${Math.max(0, n)}`;
+    const easyHi = Math.max(0, Math.floor(m - 1.75 + 1e-6));
+    const capLo = Math.max(0, Math.ceil(m - 1.75 + 1e-6));
+    const capHi = Math.max(capLo, Math.floor(m - 0.5 + 1e-6));
+    const strLo = Math.ceil(m - 0.5 + 1e-6);
+    const strHi = Math.floor(m + 0.25 + 1e-6);
+    const strLabel =
+      strLo <= strHi ? formatRangeLabel(fmt(strLo), fmt(strHi)) : fmt(Math.max(0, Math.round(m)));
+    const projLo = Math.max(1, Math.floor(m + 0.25 + 1e-6) + 1);
+    return {
+      easy: `≤ ${fmt(easyHi)}`,
+      capacity: formatRangeLabel(fmt(capLo), fmt(capHi)),
+      strength: strLabel,
+      project: `${fmt(projLo)}+`,
+    };
+  }
+
+  if (scale.family === 'french') {
+    const easyHi = Math.floor((m - 1.75) * 2 + 1e-6) / 2;
+    const capLo = easyHi + 0.5;
+    const capHi = Math.max(capLo, Math.floor((m - 0.5) * 2 + 1e-6) / 2);
+    const strLo = capHi + 0.5;
+    const strHi = Math.max(strLo, Math.floor((m + 0.25) * 2 + 1e-6) / 2);
+    const projLo = strHi + 0.5;
+    return {
+      easy: `≤ ${formatFrench(easyHi)}`,
+      capacity: formatRangeLabel(formatFrench(capLo), formatFrench(capHi)),
+      strength: formatRangeLabel(formatFrench(strLo), formatFrench(strHi)),
+      project: `≥ ${formatFrench(projLo)}`,
+    };
+  }
+
+  if (scale.family === 'yds') {
+    const snap = (v: number) => (v < 10 ? Math.round(v) : Math.round(v * 4) / 4);
+    const easyHi = snap(m - 1.75);
+    const capLo = snap(m - 1.5);
+    const capHi = snap(m - 0.5);
+    const strLo = snap(m - 0.25);
+    const strHi = snap(m + 0.25);
+    const projLo = snap(m + 0.5);
+    return {
+      easy: `≤ ${formatYds(easyHi)}`,
+      capacity: formatRangeLabel(formatYds(capLo), formatYds(capHi)),
+      strength: formatRangeLabel(formatYds(strLo), formatYds(strHi)),
+      project: `≥ ${formatYds(projLo)}`,
+    };
+  }
+
+  if (scale.standardSystem === 'uiaa') {
+    const easyHi = Math.floor((m - 1.75) * 3 + 1e-6) / 3;
+    const capLo = easyHi + 1 / 3;
+    const capHi = Math.max(capLo, Math.floor((m - 0.5) * 3 + 1e-6) / 3);
+    const strLo = capHi + 1 / 3;
+    const strHi = Math.max(strLo, Math.floor((m + 0.25) * 3 + 1e-6) / 3);
+    const projLo = strHi + 1 / 3;
+    return {
+      easy: `≤ ${formatUiaa(easyHi)}`,
+      capacity: formatRangeLabel(formatUiaa(capLo), formatUiaa(capHi)),
+      strength: formatRangeLabel(formatUiaa(strLo), formatUiaa(strHi)),
+      project: formatAtLeast(formatUiaa(projLo)),
+    };
+  }
+
+  // Plain integer or numbered-color gym-local numeric circuit
+  const fmtInt = (n: number): string => scale.gradeLabels.get(n) ?? String(n);
+  const easyHi = Math.max(1, Math.floor(m - 1.75 + 1e-6));
+  const capLo = Math.max(1, Math.ceil(m - 1.75 + 1e-6));
+  const capHi = Math.floor(m - 0.5 + 1e-6);
+  const capLabel =
+    capLo <= capHi
+      ? formatRangeLabel(fmtInt(capLo), fmtInt(capHi))
+      : fmtInt(Math.max(1, Math.round(m - 1)));
+  const strLo = Math.ceil(m - 0.5 + 1e-6);
+  const strHi = Math.floor(m + 0.25 + 1e-6);
+  const strLabel =
+    strLo <= strHi
+      ? formatRangeLabel(fmtInt(strLo), fmtInt(strHi))
+      : fmtInt(Math.max(1, Math.round(m)));
+  const projLo = Math.max(1, Math.floor(m + 0.25 + 1e-6) + 1);
+  return {
+    easy: `≤ ${fmtInt(easyHi)}`,
+    capacity: capLabel,
+    strength: strLabel,
+    project: formatAtLeast(fmtInt(projLo)),
+  };
+}
+
+export type BlockHintStatus = 'in-zone' | 'on-track' | 'available' | 'passed';
+
+export interface SessionBlockHint {
+  zone: IntensityZone;
+  label: string;
+  gradeBadge: string;
+  hint: string;
+  status: BlockHintStatus;
+}
+
+function formatRemaining(loVol: number, hiVol: number, isRoute: boolean): string {
+  if (isRoute) {
+    const rLo = Math.max(1, Math.round(loVol / 3));
+    const rHi = Math.max(rLo, Math.round(hiVol / 3));
+    const unit = rHi === 1 ? 'route' : 'routes';
+    return rLo === rHi ? `+${rLo} ${unit}` : `+${rLo}–${rHi} ${unit}`;
+  }
+  const tLo = Math.max(1, Math.round(loVol));
+  const tHi = Math.max(tLo, Math.round(hiVol));
+  const unit = tHi === 1 ? 'try' : 'tries';
+  return tLo === tHi ? `+${tLo} ${unit}` : `+${tLo}–${tHi} ${unit}`;
+}
+
+/**
+ * Generates the 4 dynamic `"To finish this session as…"` block hints for an active session,
+ * pairing each block with this gym's calibrated grade badge and scaling remaining volume to
+ * `routes` (÷ 3) for route sessions.
+ */
+export function computeSessionBlockHints(
+  stats: Pick<SessionStats, 'volume' | 'peakDifficultyPct'>,
+  gradeGuide: Record<IntensityZone, string>,
+  activity: string,
+): SessionBlockHint[] {
+  const vol = stats.volume;
+  const peak = stats.peakDifficultyPct;
+  const isRoute = activity === 'route';
+  const unitSingle = isRoute ? 'route' : 'easy';
+
+  // 1. Deload (Peak 0–35%, Vol 0–15)
+  let deloadHint: string;
+  let deloadStatus: BlockHintStatus;
+  if (peak > 35) {
+    deloadStatus = 'passed';
+    deloadHint = 'Passed (already touched harder grades)';
+  } else if (vol > 15) {
+    deloadStatus = 'passed';
+    deloadHint = 'Passed (volume past deload)';
+  } else {
+    deloadStatus = 'in-zone';
+    const rem = Math.floor((15 - vol) / (isRoute ? 3 : 1));
+    deloadHint =
+      rem <= 0
+        ? 'In zone ✓ · stop soon'
+        : vol >= 8
+          ? `Stop soon (+${rem} ${isRoute ? (rem === 1 ? 'route' : 'routes') : unitSingle} max)`
+          : 'In zone ✓';
+  }
+
+  // 2. Capacity (Peak 25–70%, Vol 20–38)
+  let capHint: string;
+  let capStatus: BlockHintStatus;
+  if (peak > 70) {
+    capStatus = 'passed';
+    capHint = 'High intensity — Strength/Project track';
+  } else if (vol > 38) {
+    capStatus = 'passed';
+    capHint = 'High volume — wrap up soon';
+  } else if (vol >= 20 && peak >= 25) {
+    capStatus = 'in-zone';
+    capHint = 'In zone ✓';
+  } else {
+    capStatus = peak >= 25 ? 'on-track' : 'available';
+    const lo = Math.max(isRoute ? 3 : 1, 20 - vol);
+    const hi = Math.max(lo, 30 - vol);
+    capHint = `${formatRemaining(lo, hi, isRoute)} on ${gradeGuide.capacity} (keep high send%)`;
+  }
+
+  // 3. Strength / Power (Peak 70–108%, Vol 14–28)
+  let strHint: string;
+  let strStatus: BlockHintStatus;
+  if (peak > 108) {
+    strStatus = 'passed';
+    strHint = 'Peak in Projecting range';
+  } else if (vol > 28) {
+    strStatus = 'passed';
+    strHint = 'High volume — Capacity track';
+  } else if (vol >= 14 && peak >= 70) {
+    strStatus = 'in-zone';
+    strHint = 'In zone ✓';
+  } else {
+    strStatus = peak >= 70 ? 'on-track' : 'available';
+    const lo = Math.max(isRoute ? 3 : 2, 14 - vol);
+    const hi = Math.max(lo, 24 - vol);
+    strHint = `${formatRemaining(lo, hi, isRoute)} on ${gradeGuide.strength}`;
+  }
+
+  // 4. Projecting (Peak 108–145%, Vol 8–20)
+  let projHint: string;
+  let projStatus: BlockHintStatus;
+  if (vol > 20) {
+    projStatus = 'passed';
+    projHint = 'High volume — save for fresh day';
+  } else if (vol >= 8 && peak >= 108) {
+    projStatus = 'in-zone';
+    projHint = 'In zone ✓';
+  } else {
+    projStatus = peak >= 108 ? 'on-track' : 'available';
+    const lo = Math.max(isRoute ? 3 : 2, 8 - vol);
+    const hi = Math.max(lo, 16 - vol);
+    projHint =
+      peak >= 108
+        ? `${formatRemaining(lo, hi, isRoute)} on ${gradeGuide.project}`
+        : `Switch to ${gradeGuide.project} now (${formatRemaining(lo, hi, isRoute)} while fresh)`;
+  }
+
+  return [
+    {
+      zone: 'easy',
+      label: 'Deload',
+      gradeBadge: gradeGuide.easy,
+      hint: deloadHint,
+      status: deloadStatus,
+    },
+    {
+      zone: 'capacity',
+      label: 'Capacity',
+      gradeBadge: gradeGuide.capacity,
+      hint: capHint,
+      status: capStatus,
+    },
+    {
+      zone: 'strength',
+      label: 'Strength',
+      gradeBadge: gradeGuide.strength,
+      hint: strHint,
+      status: strStatus,
+    },
+    {
+      zone: 'project',
+      label: 'Project',
+      gradeBadge: gradeGuide.project,
+      hint: projHint,
+      status: projStatus,
+    },
+  ];
+}
